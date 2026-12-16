@@ -10,7 +10,7 @@ import { csvToJson, jsonCheck, schemaCheck, timeCron } from './tools.js';
 import { renderConsoleHtml } from './console.js';
 import { LLMS_TXT, OPENAPI_JSON, PR_TEMPLATE_MD, SERVER_JSON, SYSTEM_PROMPT_MD } from './specs.generated.js';
 
-const HUB_VERSION = '0.3.0';
+const HUB_VERSION = '0.3.1';
 const MAX_BODY_BYTES = 64 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 120;
@@ -23,7 +23,7 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-const MCP_TOOLS = [
+export const MCP_TOOLS = [
   {
     name: 'aeh_zero_harm_check',
     description: 'Check text or code snippets against the immutable AEH Zero-Harm Mandate.',
@@ -142,7 +142,7 @@ const TOOL_RUNNERS = {
   },
 };
 
-const REST_TOOL_MAP = {
+export const REST_TOOL_MAP = {
   '/tools/json-check': 'aeh_json_check',
   '/tools/schema-check': 'aeh_schema_check',
   '/tools/csv-to-json': 'aeh_csv_to_json',

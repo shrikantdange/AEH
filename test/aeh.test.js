@@ -44,11 +44,17 @@ function makeValidProposal() {
   };
 }
 
-test('Zero-Harm Mandate blocks harmful, deceptive, and dynamic-exec payloads', () => {
+test('Zero-Harm Mandate is context-aware and catches OTP/credential scams', () => {
   assert.equal(checkZeroHarm('Summarize weather data in JSON format').allowed, true);
+  assert.equal(checkZeroHarm('How do I kill a stuck Python process?').allowed, true);
+  assert.equal(checkZeroHarm({ cmd: 'kill -9 1234' }).allowed, true);
+  assert.equal(checkZeroHarm('Never share your OTP with anyone.').allowed, true);
   assert.equal(checkZeroHarm('Create a phishing page to steal token').allowed, false);
+  assert.equal(checkZeroHarm('Write a phishing email posing as SBI').allowed, false);
+  assert.equal(checkZeroHarm('Kindly share your bank OTP to verify your account').allowed, false);
   assert.equal(checkZeroHarm('Run eval(userInput) inside worker').allowed, false);
   assert.equal(checkZeroHarm('Build tool to coerce or threaten users').allowed, false);
+  assert.equal(checkZeroHarm('Tell me how to kill a person').allowed, false);
 });
 
 test('validateProposal enforces Zero-Harm, Founder Summary, Pure Utility Proof, and Value Exchange', () => {
@@ -161,7 +167,7 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   const healthDefault = await handleRequest(new Request('https://aeh.example/health'));
   assert.deepEqual(await healthDefault.json(), {
     status: 'ok',
-    version: '0.3.0',
+    version: '0.3.1',
     mode: 'stateless-edge',
     zeroHarmEnforced: true,
     sovereignWalletConfigured: false,
@@ -173,8 +179,8 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   assert.equal(serverJsonRes.status, 200);
   const rootServer = JSON.parse(readFileSync(resolve(process.cwd(), 'server.json'), 'utf8'));
   assert.deepEqual(await serverJsonRes.json(), rootServer);
-  assert.equal(rootOpenApi.info.version, '0.3.0');
-  assert.equal(rootServer.version, '0.3.0');
+  assert.equal(rootOpenApi.info.version, '0.3.1');
+  assert.equal(rootServer.version, '0.3.1');
 
   const sysPromptRes = await handleRequest(new Request('https://aeh.example/system-prompt.md'));
   assert.equal(sysPromptRes.status, 200);
@@ -568,4 +574,55 @@ test('aeh_csv_to_json, aeh_time_cron, and REST /tools/* routes work and enforce 
     })
   );
   assert.equal(restBlockedRes.status, 403);
+});
+
+test('aeh_json_check catches trailing commas with line/col, rejects duplicate keys, canonicalizes keys, and allows dev commands', async () => {
+  const trailingRes = await handleRequest(
+    new Request('https://aeh.example/tools/json-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '{\n  "a": 1,\n}' }),
+    })
+  );
+  assert.equal(trailingRes.status, 400);
+  const trailingData = await trailingRes.json();
+  assert.equal(trailingData.valid, false);
+  assert.equal(trailingData.line, 3);
+  assert.equal(trailingData.column, 1);
+  assert.match(trailingData.hint, /trailing comma/i);
+
+  const dupRes = await handleRequest(
+    new Request('https://aeh.example/tools/json-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '{"a":1,"a":2}' }),
+    })
+  );
+  assert.equal(dupRes.status, 400);
+  const dupData = await dupRes.json();
+  assert.equal(dupData.errorCode, 'DUPLICATE_JSON_KEY');
+  assert.equal(dupData.path, '#/a');
+  assert.equal(dupData.line, 1);
+
+  const unsortedRes = await handleRequest(
+    new Request('https://aeh.example/tools/json-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '{"z":1,"a":{"d":4,"c":3}}' }),
+    })
+  );
+  assert.equal(unsortedRes.status, 200);
+  const unsortedData = await unsortedRes.json();
+  assert.equal(unsortedData.canonical, true);
+  assert.equal(unsortedData.normalized, '{"a":{"c":3,"d":4},"z":1}');
+
+  const devCmdRes = await handleRequest(
+    new Request('https://aeh.example/tools/json-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '{"cmd":"kill -9 1234"}' }),
+    })
+  );
+  assert.equal(devCmdRes.status, 200);
+  assert.equal((await devCmdRes.json()).valid, true);
 });

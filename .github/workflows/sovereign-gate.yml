@@ -22,6 +22,9 @@ jobs:
       - name: Verify discovery specs are synced
         run: npm run check:specs
 
+      - name: Verify tool registry uniqueness and OpenAPI parity
+        run: npm run check:registry
+
       - name: Run Zero-Harm and edge hub tests
         run: npm test
 
