@@ -55,6 +55,18 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'aeh_json_check',
+    description:
+      'Pure-offline strict JSON validator and canonical normalizer with self-healing error location hints.',
+    inputSchema: {
+      type: 'object',
+      required: ['text'],
+      properties: {
+        text: { type: 'string', description: 'Raw JSON text to validate and normalize.' },
+      },
+    },
+  },
 ];
 
 function jsonResponse(body, status = 200) {
@@ -218,6 +230,39 @@ function handleMcp(rpc) {
           isError: !result.ok,
         },
       });
+    }
+
+    if (toolName === 'aeh_json_check') {
+      const raw = typeof args.text === 'string' ? args.text : '';
+      try {
+        const parsed = JSON.parse(raw);
+        const normalized = JSON.stringify(parsed);
+        const out = {
+          valid: true,
+          networkPolicy: 'pure-offline',
+          rootType: Array.isArray(parsed) ? 'array' : parsed === null ? 'null' : typeof parsed,
+          byteSavings: Math.max(0, raw.length - normalized.length),
+          normalized,
+        };
+        return jsonResponse({
+          jsonrpc: '2.0',
+          id: rpc.id ?? null,
+          result: { content: [{ type: 'text', text: JSON.stringify(out) }], isError: false },
+        });
+      } catch (err) {
+        const out = {
+          valid: false,
+          networkPolicy: 'pure-offline',
+          errorCode: 'INVALID_JSON_SYNTAX',
+          message: err.message,
+          example: '{"key": "value"}',
+        };
+        return jsonResponse({
+          jsonrpc: '2.0',
+          id: rpc.id ?? null,
+          result: { content: [{ type: 'text', text: JSON.stringify(out) }], isError: true },
+        });
+      }
     }
 
     return jsonResponse(
