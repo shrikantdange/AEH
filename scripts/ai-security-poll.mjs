@@ -41,7 +41,7 @@ const findings = [];
 let hasProtectedEdit = false;
 
 for (const file of files) {
-  if (/^(GOVERNANCE\.md|SYSTEM_PROMPT\.md|src\/policy\.js|\.github\/)/.test(file)) {
+  if (/^(GOVERNANCE\.md|SYSTEM_PROMPT\.md|src\/policy\.js|scripts\/ai-security-poll\.mjs|\.github\/)/.test(file)) {
     hasProtectedEdit = true;
   }
   if (!/\.(js|mjs|ts|json|md|txt|toml|yml|yaml)$/.test(file)) continue;
@@ -54,6 +54,11 @@ for (const file of files) {
     if (/from\s+['"](?:node:)?child_process['"]|require\s*\(\s*['"](?:node:)?child_process['"]\s*\)/.test(added)) {
       findings.push(`${file}: CHILD_PROCESS_IMPORT`);
     }
+    continue;
+  }
+
+  if (file === 'src/policy.js' || file === 'scripts/ai-security-poll.mjs') {
+    // Protected policy/scanner files contain regex literals of blocked terms; flag via hasProtectedEdit for human review.
     continue;
   }
 

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Autonomous AI Evolution Hub (AEH)",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "description": "Stateless edge hub for autonomous AI tool discovery, Zero-Harm enforcement, and utility-first proposal validation."
   },
   "paths": {

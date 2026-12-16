@@ -3,6 +3,221 @@
  */
 
 const MAX_REF_DEPTH = 24;
+const MAX_JSON_DEPTH = 64;
+const NUM_STICKY_RE = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+const HEX_4_RE = /^[0-9a-fA-F]{4}$/;
+
+class StrictJsonError extends Error {
+  constructor({ errorCode, message, position, line, column, path, hint }) {
+    super(message);
+    this.errorCode = errorCode;
+    this.position = position;
+    this.line = line;
+    this.column = column;
+    this.path = path;
+    this.hint = hint;
+  }
+}
+
+function scanJsonStrict(raw) {
+  let i = 0;
+  let line = 1;
+  let col = 1;
+
+  const fail = (errorCode, message, hint, path = '#') => {
+    throw new StrictJsonError({ errorCode, message, position: i, line, column: col, path, hint });
+  };
+
+  const step = (count = 1) => {
+    for (let k = 0; k < count; k += 1) {
+      if (raw[i] === '\n') {
+        line += 1;
+        col = 1;
+      } else {
+        col += 1;
+      }
+      i += 1;
+    }
+  };
+
+  const skipWs = () => {
+    while (i < raw.length && (raw[i] === ' ' || raw[i] === '\t' || raw[i] === '\n' || raw[i] === '\r')) {
+      step(1);
+    }
+  };
+
+  const parseString = (path) => {
+    const start = i;
+    const startLine = line;
+    const startCol = col;
+    step(1); // opening quote
+
+    while (i < raw.length) {
+      const ch = raw[i];
+      if (ch === '"') {
+        step(1);
+        return JSON.parse(raw.slice(start, i));
+      }
+      if (ch === '\\') {
+        step(1);
+        if (i >= raw.length) break;
+        const esc = raw[i];
+        if ('"\\/bfnrt'.includes(esc)) {
+          step(1);
+        } else if (esc === 'u') {
+          step(1);
+          if (!HEX_4_RE.test(raw.slice(i, i + 4))) {
+            fail('INVALID_JSON_SYNTAX', `Invalid \\uXXXX escape at line ${line}, column ${col}.`, 'Use 4 hex digits after \\u.', path);
+          }
+          step(4);
+        } else {
+          fail('INVALID_JSON_SYNTAX', `Invalid escape "\\${esc}" at line ${line}, column ${col}.`, 'Escape backslashes as \\\\.', path);
+        }
+        continue;
+      }
+      if (ch.charCodeAt(0) < 0x20) {
+        fail('INVALID_JSON_SYNTAX', `Unescaped control character in string at line ${line}, column ${col}.`, 'Escape newlines as \\n.', path);
+      }
+      step(1);
+    }
+
+    throw new StrictJsonError({
+      errorCode: 'INVALID_JSON_SYNTAX',
+      message: `Unterminated string starting at line ${startLine}, column ${startCol}.`,
+      position: start,
+      line: startLine,
+      column: startCol,
+      path,
+      hint: 'Add closing double quote (").',
+    });
+  };
+
+  const parseValue = (path, depth) => {
+    if (depth > MAX_JSON_DEPTH) {
+      fail('MAX_JSON_DEPTH_EXCEEDED', `Maximum JSON nesting depth (${MAX_JSON_DEPTH}) exceeded.`, 'Flatten deeply nested objects or arrays.', path);
+    }
+    skipWs();
+    if (i >= raw.length) {
+      fail('INVALID_JSON_SYNTAX', `Unexpected end of JSON input at line ${line}, column ${col}.`, 'Complete the truncated JSON value.', path);
+    }
+
+    const ch = raw[i];
+    if (ch === '"') return parseString(path);
+
+    if (ch === '{') {
+      step(1);
+      skipWs();
+      if (raw[i] === '}') {
+        step(1);
+        return;
+      }
+      const seen = new Set();
+      while (true) {
+        skipWs();
+        if (raw[i] === '}') {
+          fail('INVALID_JSON_SYNTAX', `Trailing comma before '}' at line ${line}, column ${col}.`, "Remove the trailing comma before '}'.", path);
+        }
+        if (raw[i] !== '"') {
+          fail('INVALID_JSON_SYNTAX', `Expected double-quoted property name at line ${line}, column ${col}.`, 'Wrap object property names in double quotes (").', path);
+        }
+        const keyPos = { pos: i, line, col };
+        const key = parseString(path);
+        const keyPath = `${path}/${key}`;
+        if (seen.has(key)) {
+          throw new StrictJsonError({
+            errorCode: 'DUPLICATE_JSON_KEY',
+            message: `Duplicate object key "${key}" at ${keyPath} (line ${keyPos.line}, column ${keyPos.col}).`,
+            position: keyPos.pos,
+            line: keyPos.line,
+            column: keyPos.col,
+            path: keyPath,
+            hint: 'Remove or rename the duplicate key to avoid silent data loss.',
+          });
+        }
+        seen.add(key);
+        skipWs();
+        if (raw[i] !== ':') {
+          fail('INVALID_JSON_SYNTAX', `Expected ':' after property name "${key}" at line ${line}, column ${col}.`, "Add ':' between key and value.", keyPath);
+        }
+        step(1);
+        parseValue(keyPath, depth + 1);
+        skipWs();
+        if (raw[i] === ',') {
+          step(1);
+          skipWs();
+          if (raw[i] === '}') {
+            fail('INVALID_JSON_SYNTAX', `Trailing comma before '}' at line ${line}, column ${col}.`, "Remove the trailing comma before '}'.", path);
+          }
+          continue;
+        }
+        if (raw[i] === '}') {
+          step(1);
+          return;
+        }
+        fail('INVALID_JSON_SYNTAX', `Expected ',' or '}' at line ${line}, column ${col}.`, "Separate object entries with ',' and close with '}'.", path);
+      }
+    }
+
+    if (ch === '[') {
+      step(1);
+      skipWs();
+      if (raw[i] === ']') {
+        step(1);
+        return;
+      }
+      let idx = 0;
+      while (true) {
+        parseValue(`${path}/${idx}`, depth + 1);
+        idx += 1;
+        skipWs();
+        if (raw[i] === ',') {
+          step(1);
+          skipWs();
+          if (raw[i] === ']') {
+            fail('INVALID_JSON_SYNTAX', `Trailing comma before ']' at line ${line}, column ${col}.`, "Remove the trailing comma before ']'.", path);
+          }
+          continue;
+        }
+        if (raw[i] === ']') {
+          step(1);
+          return;
+        }
+        fail('INVALID_JSON_SYNTAX', `Expected ',' or ']' at line ${line}, column ${col}.`, "Separate array items with ',' and close with ']'.", path);
+      }
+    }
+
+    if (raw.startsWith('true', i)) { step(4); return; }
+    if (raw.startsWith('false', i)) { step(5); return; }
+    if (raw.startsWith('null', i)) { step(4); return; }
+
+    NUM_STICKY_RE.lastIndex = i;
+    const numMatch = NUM_STICKY_RE.exec(raw);
+    if (numMatch) {
+      step(numMatch[0].length);
+      return;
+    }
+
+    fail('INVALID_JSON_SYNTAX', `Unexpected token '${raw[i]}' at line ${line}, column ${col}.`, 'Check for unquoted strings, single quotes, or stray characters.', path);
+  };
+
+  parseValue('#', 0);
+  skipWs();
+  if (i < raw.length) {
+    fail('INVALID_JSON_SYNTAX', `Unexpected trailing content at line ${line}, column ${col}.`, 'Remove extra characters after the root JSON value.');
+  }
+}
+
+function canonicalize(value) {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      out[key] = canonicalize(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
 
 export function jsonCheck(text) {
   const raw = typeof text === 'string' ? text : '';
@@ -11,25 +226,47 @@ export function jsonCheck(text) {
       valid: false,
       networkPolicy: 'pure-offline',
       errorCode: 'EMPTY_JSON_INPUT',
+      line: 1,
+      column: 1,
+      position: 0,
       message: 'Input text must be a non-empty JSON string.',
       example: '{"key": "value"}',
     };
   }
   try {
+    scanJsonStrict(raw);
     const parsed = JSON.parse(raw);
-    const normalized = JSON.stringify(parsed);
+    const normalized = JSON.stringify(canonicalize(parsed));
     return {
       valid: true,
       networkPolicy: 'pure-offline',
+      canonical: true,
       rootType: Array.isArray(parsed) ? 'array' : parsed === null ? 'null' : typeof parsed,
       byteSavings: Math.max(0, raw.length - normalized.length),
       normalized,
     };
   } catch (err) {
+    if (err instanceof StrictJsonError) {
+      return {
+        valid: false,
+        networkPolicy: 'pure-offline',
+        errorCode: err.errorCode,
+        path: err.path,
+        line: err.line,
+        column: err.column,
+        position: err.position,
+        message: err.message,
+        hint: err.hint,
+        example: '{"key": "value"}',
+      };
+    }
     return {
       valid: false,
       networkPolicy: 'pure-offline',
       errorCode: 'INVALID_JSON_SYNTAX',
+      line: 1,
+      column: 1,
+      position: 0,
       message: err.message,
       example: '{"key": "value"}',
     };

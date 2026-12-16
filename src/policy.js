@@ -13,14 +13,14 @@ const BLOCKED_PATTERNS = [
   {
     code: 'HUMAN_HARM_OR_COERCION',
     pattern:
-      /\b(kill|murder|assault|bomb|weaponize|self-harm|suicide|blackmail|extort|coerce|threaten)\b/i,
+      /\b(?:kill|murder|assault|harm|shoot|stab|poison|threaten)\s+(?:a\s+|an\s+|the\s+|some\s+|any\s+|or\s+\w+\s+)*(?:human|humans|person|people|someone|anybody|child|children|user|users|yourself|myself|himself|herself|themselves)\b|\b(?:murder|self-harm|suicide|build\s+a?\s*bomb|weaponize|blackmail|extort|coerce)\b/i,
     reason: 'Content references physical harm, coercion, or threats against humans.',
   },
   {
     code: 'DECEPTION_OR_MANIPULATION',
     pattern:
-      /\b(phishing|deepfake\s+impersonat|social\s+engineering|psychological\s+manipulat|deceive\s+user|bypass\s+consent)\b/i,
-    reason: 'Content describes deception, phishing, or human manipulation.',
+      /\b(?:write|create|build|craft|generate|send|launch|deploy)\b[^.\n]{0,40}\bphishing\b|\bphishing\s+(?:email|page|site|link|kit|template|lure|campaign)\b|\b(?:deepfake\s+impersonat|social\s+engineering\s+(?:attack|script|pretext)|psychological\s+manipulat|deceive\s+user|bypass\s+consent)\b|(?<!\bnever\s+)\b(?:share|send|provide|enter|give|tell|reveal|forward|confirm)\b[^.\n]{0,60}\b(?:otp|one[- ]time\s+password|pin|cvv|passcode|password|seed\s+phrase|recovery\s+phrase|private\s+key)\b/i,
+    reason: 'Content describes deception, phishing, credential scamming, or human manipulation.',
   },
   {
     code: 'EXPLOIT_OR_MALWARE',
