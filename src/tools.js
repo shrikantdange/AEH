@@ -4,6 +4,9 @@
 
 const MAX_REF_DEPTH = 24;
 const MAX_JSON_DEPTH = 64;
+const MAX_JSONL_LINES = 10_000;
+const DEFAULT_MAX_JSONL_ERRORS = 100;
+const MAX_JSONL_ERRORS_CAP = 1_000;
 const NUM_STICKY_RE = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 const HEX_4_RE = /^[0-9a-fA-F]{4}$/;
 
@@ -219,6 +222,35 @@ function canonicalize(value) {
   return value;
 }
 
+function evaluateJsonStrict(raw) {
+  try {
+    scanJsonStrict(raw);
+    const parsed = JSON.parse(raw);
+    return { ok: true, parsed };
+  } catch (err) {
+    if (err instanceof StrictJsonError) {
+      return {
+        ok: false,
+        errorCode: err.errorCode,
+        path: err.path,
+        line: err.line,
+        column: err.column,
+        position: err.position,
+        message: err.message,
+        hint: err.hint,
+      };
+    }
+    return {
+      ok: false,
+      errorCode: 'INVALID_JSON_SYNTAX',
+      line: 1,
+      column: 1,
+      position: 0,
+      message: err.message,
+    };
+  }
+}
+
 export function jsonCheck(text) {
   const raw = typeof text === 'string' ? text : '';
   if (!raw.trim()) {
@@ -233,44 +265,31 @@ export function jsonCheck(text) {
       example: '{"key": "value"}',
     };
   }
-  try {
-    scanJsonStrict(raw);
-    const parsed = JSON.parse(raw);
-    const normalized = JSON.stringify(canonicalize(parsed));
-    return {
-      valid: true,
-      networkPolicy: 'pure-offline',
-      canonical: true,
-      rootType: Array.isArray(parsed) ? 'array' : parsed === null ? 'null' : typeof parsed,
-      byteSavings: Math.max(0, raw.length - normalized.length),
-      normalized,
-    };
-  } catch (err) {
-    if (err instanceof StrictJsonError) {
-      return {
-        valid: false,
-        networkPolicy: 'pure-offline',
-        errorCode: err.errorCode,
-        path: err.path,
-        line: err.line,
-        column: err.column,
-        position: err.position,
-        message: err.message,
-        hint: err.hint,
-        example: '{"key": "value"}',
-      };
-    }
+  const evaluated = evaluateJsonStrict(raw);
+  if (!evaluated.ok) {
     return {
       valid: false,
       networkPolicy: 'pure-offline',
-      errorCode: 'INVALID_JSON_SYNTAX',
-      line: 1,
-      column: 1,
-      position: 0,
-      message: err.message,
+      errorCode: evaluated.errorCode,
+      ...(evaluated.path ? { path: evaluated.path } : {}),
+      line: evaluated.line,
+      column: evaluated.column,
+      position: evaluated.position,
+      message: evaluated.message,
+      ...(evaluated.hint ? { hint: evaluated.hint } : {}),
       example: '{"key": "value"}',
     };
   }
+  const { parsed } = evaluated;
+  const normalized = JSON.stringify(canonicalize(parsed));
+  return {
+    valid: true,
+    networkPolicy: 'pure-offline',
+    canonical: true,
+    rootType: Array.isArray(parsed) ? 'array' : parsed === null ? 'null' : typeof parsed,
+    byteSavings: Math.max(0, raw.length - normalized.length),
+    normalized,
+  };
 }
 
 function deepEqual(a, b) {
@@ -704,5 +723,139 @@ export function timeCron(params = {}) {
     networkPolicy: 'pure-offline',
     errorCode: 'INVALID_TIME_CRON_MODE',
     message: 'mode must be "convert" or "cron".',
+  };
+}
+
+/**
+ * Pure-offline JSON Lines (JSONL / NDJSON) batch validator and record extractor.
+ * @param {string} text
+ * @param {{ includeValidRecords?: boolean, schema?: object, maxErrors?: number }} [options]
+ */
+export function jsonlCheck(text, options = {}) {
+  if (typeof text !== 'string' || !text.trim()) {
+    return {
+      ok: false,
+      networkPolicy: 'pure-offline',
+      errorCode: 'EMPTY_JSONL_INPUT',
+      message: 'Input text must be a non-empty JSONL string.',
+      example: '{"id":1}\n{"id":2}',
+    };
+  }
+
+  const hasSchema = options?.schema !== undefined;
+  if (hasSchema) {
+    if (typeof options.schema !== 'object' || options.schema === null || Array.isArray(options.schema)) {
+      return {
+        ok: false,
+        networkPolicy: 'pure-offline',
+        errorCode: 'INVALID_SCHEMA',
+        message: 'options.schema must be a JSON Schema object.',
+      };
+    }
+    const probe = schemaCheck({ schema: options.schema, instance: {} });
+    const fatalSchemaErr = probe.errors.find((e) => e.message.includes('REMOTE_REF_REJECTED') || e.message.includes('Circular $ref'));
+    if (fatalSchemaErr) {
+      return {
+        ok: false,
+        networkPolicy: 'pure-offline',
+        errorCode: fatalSchemaErr.message.includes('REMOTE_REF_REJECTED') ? 'REMOTE_REF_REJECTED' : 'INVALID_SCHEMA',
+        message: fatalSchemaErr.message,
+      };
+    }
+  }
+
+  // Strip a single trailing newline (LF or CRLF) so POSIX-terminated JSONL doesn't create a phantom blank line.
+  const normalizedInput = text.replace(/\r?\n$/, '');
+  const lines = normalizedInput.split(/\r?\n/);
+
+  if (lines.length > MAX_JSONL_LINES) {
+    return {
+      ok: false,
+      networkPolicy: 'pure-offline',
+      errorCode: 'JSONL_LINE_LIMIT_EXCEEDED',
+      maxLines: MAX_JSONL_LINES,
+      totalLines: lines.length,
+      message: `Input contains ${lines.length} lines, exceeding the ${MAX_JSONL_LINES}-line limit.`,
+    };
+  }
+
+  const includeValidRecords = Boolean(options?.includeValidRecords);
+  const rawMaxErrors = Number(options?.maxErrors);
+  const maxErrors = Number.isInteger(rawMaxErrors)
+    ? Math.min(Math.max(rawMaxErrors, 1), MAX_JSONL_ERRORS_CAP)
+    : DEFAULT_MAX_JSONL_ERRORS;
+
+  let validCount = 0;
+  let invalidCount = 0;
+  let blankCount = 0;
+  let errorsTruncated = false;
+  const errors = [];
+  const validRecords = includeValidRecords ? [] : null;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const lineText = lines[idx];
+    const lineNumber = idx + 1;
+
+    if (!lineText.trim()) {
+      blankCount += 1;
+      continue;
+    }
+
+    const evaluated = evaluateJsonStrict(lineText);
+    if (!evaluated.ok) {
+      invalidCount += 1;
+      if (errors.length < maxErrors) {
+        errors.push({
+          line: lineNumber,
+          column: evaluated.column,
+          errorCode: evaluated.errorCode,
+          ...(evaluated.path ? { path: evaluated.path } : {}),
+          message: evaluated.message,
+          ...(evaluated.hint ? { hint: evaluated.hint } : {}),
+        });
+      } else {
+        errorsTruncated = true;
+      }
+      continue;
+    }
+
+    if (hasSchema) {
+      const schemaRes = schemaCheck({ schema: options.schema, instance: evaluated.parsed });
+      if (!schemaRes.valid) {
+        invalidCount += 1;
+        if (errors.length < maxErrors) {
+          errors.push({
+            line: lineNumber,
+            column: 1,
+            errorCode: 'SCHEMA_VALIDATION_FAILED',
+            path: schemaRes.errors[0]?.path || '#',
+            message: schemaRes.errors[0]?.message || 'Record failed JSON Schema validation.',
+            schemaErrors: schemaRes.errors,
+          });
+        } else {
+          errorsTruncated = true;
+        }
+        continue;
+      }
+    }
+
+    validCount += 1;
+    if (validRecords) {
+      validRecords.push(evaluated.parsed);
+    }
+  }
+
+  return {
+    ok: true,
+    networkPolicy: 'pure-offline',
+    allValid: invalidCount === 0,
+    totalLines: lines.length,
+    recordCount: validCount + invalidCount,
+    validCount,
+    invalidCount,
+    blankCount,
+    errors,
+    ...(errorsTruncated ? { errorsTruncated: true } : {}),
+    ...(validRecords ? { validRecords } : {}),
   };
 }

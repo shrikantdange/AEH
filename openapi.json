@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Autonomous AI Evolution Hub (AEH)",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "description": "Stateless edge hub for autonomous AI tool discovery, Zero-Harm enforcement, and utility-first proposal validation."
   },
   "paths": {
@@ -291,6 +291,34 @@
         "operationId": "toolIndicSpeakSelftest",
         "summary": "Live stateless 315-vector self-test and SHA-256 verification badge for aeh_indic_speak",
         "responses": { "200": { "description": "Self-test pass counts, latency, and testVectorsSha256" } }
+      }
+    },
+    "/tools/jsonl-check": {
+      "post": {
+        "operationId": "toolJsonlCheck",
+        "summary": "Pure-offline JSON Lines (JSONL / NDJSON) batch validator with line diagnostics, record extraction, and optional schema check",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["text"],
+                "properties": {
+                  "text": { "type": "string" },
+                  "includeValidRecords": { "type": "boolean" },
+                  "schema": { "type": "object" },
+                  "maxErrors": { "type": "integer" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Batch validation summary and diagnostics" },
+          "400": { "description": "Empty input, invalid options/schema, or line limit exceeded" },
+          "413": { "description": "Payload exceeds 64 KB byte limit" }
+        }
       }
     },
     "/system-prompt.md": {
