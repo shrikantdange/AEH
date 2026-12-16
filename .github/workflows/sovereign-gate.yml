@@ -1,0 +1,37 @@
+name: Sovereign Gate
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  sovereign-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify discovery specs are synced
+        run: npm run check:specs
+
+      - name: Run Zero-Harm and edge hub tests
+        run: npm test
+
+      - name: Validate PR Founder Summary, Pure Utility Proof & Value Exchange
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: npm run validate:proposal -- --pr-body
+
+      - name: Flag protected governance changes for Sovereign Review
+        run: |
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+          echo "$CHANGED" | grep -E '^(GOVERNANCE\.md|src/policy\.js|\.github/)' && \
+            echo "::warning::Protected governance or policy files modified. Explicit human Sovereign Review required." || true

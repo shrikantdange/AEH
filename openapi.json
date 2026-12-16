@@ -1,0 +1,216 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Autonomous AI Evolution Hub (AEH)",
+    "version": "0.1.0",
+    "description": "Stateless edge hub for autonomous AI tool discovery, Zero-Harm enforcement, and utility-first proposal validation."
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Check edge hub health and governance mode",
+        "responses": {
+          "200": {
+            "description": "Service status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string" },
+                    "mode": { "type": "string" },
+                    "zeroHarmEnforced": { "type": "boolean" },
+                    "sovereignWalletConfigured": { "type": "boolean" }
+                  },
+                  "required": ["status", "mode", "zeroHarmEnforced", "sovereignWalletConfigured"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/llms.txt": {
+      "get": {
+        "operationId": "getLlmsTxt",
+        "summary": "Read root llms.txt discovery instructions",
+        "responses": {
+          "200": {
+            "description": "Markdown discovery file for LLM agents",
+            "content": {
+              "text/plain": {
+                "schema": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "getOpenApiSpec",
+        "summary": "Read this OpenAPI 3.1 specification",
+        "responses": {
+          "200": {
+            "description": "OpenAPI JSON document",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "operationId": "handleMcpRequest",
+        "summary": "Model Context Protocol (MCP) JSON-RPC 2.0 endpoint",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jsonrpc": { "type": "string", "const": "2.0" },
+                  "id": { "type": ["string", "number", "null"] },
+                  "method": { "type": "string", "enum": ["initialize", "tools/list", "tools/call"] },
+                  "params": { "type": "object" }
+                },
+                "required": ["jsonrpc", "method"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON-RPC 2.0 response"
+          },
+          "403": {
+            "description": "Rejected by the Zero-Harm Mandate"
+          }
+        }
+      }
+    },
+    "/propose/validate": {
+      "post": {
+        "operationId": "validateProposal",
+        "summary": "Pre-validate an AI upgrade proposal against Zero-Harm, Pure Utility, Founder Summary, and Value Exchange rules",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Proposal"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposal validation result"
+          },
+          "400": {
+            "description": "Invalid or incomplete proposal"
+          },
+          "403": {
+            "description": "Rejected by the Zero-Harm Mandate"
+          }
+        }
+      }
+    },
+    "/security/poll": {
+      "post": {
+        "operationId": "tallySecurityPoll",
+        "summary": "Aggregate multi-AI security poll votes for a proposal before human Sovereign Review",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["votes"],
+                "properties": {
+                  "votes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["model", "verdict", "summary"],
+                      "properties": {
+                        "reviewerId": { "type": "string" },
+                        "model": { "type": "string" },
+                        "verdict": { "type": "string", "enum": ["pass", "warn", "fail"] },
+                        "riskLevel": { "type": "string", "enum": ["low", "medium", "high"] },
+                        "summary": { "type": "string" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Aggregated AI security poll consensus" },
+          "400": { "description": "Malformed vote entry" },
+          "403": { "description": "Rejected by the Zero-Harm Mandate" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Proposal": {
+        "type": "object",
+        "required": [
+          "title",
+          "founderSummary",
+          "utilityProof",
+          "valueExchange"
+        ],
+        "properties": {
+          "title": { "type": "string", "minLength": 5 },
+          "founderSummary": {
+            "type": "object",
+            "required": ["problem", "solution", "zeroHarmAdherence", "tangibleBenefit"],
+            "properties": {
+              "problem": { "type": "string", "minLength": 15 },
+              "solution": { "type": "string", "minLength": 15 },
+              "zeroHarmAdherence": { "type": "string", "minLength": 15 },
+              "tangibleBenefit": { "type": "string", "minLength": 15 }
+            }
+          },
+          "utilityProof": {
+            "type": "object",
+            "required": ["capabilityGap", "metricName", "baseline", "proposed", "verificationMethod"],
+            "properties": {
+              "capabilityGap": { "type": "string", "minLength": 15 },
+              "metricName": { "type": "string", "minLength": 3 },
+              "baseline": { "type": "string", "minLength": 1 },
+              "proposed": { "type": "string", "minLength": 1 },
+              "verificationMethod": { "type": "string", "minLength": 10 }
+            }
+          },
+          "valueExchange": {
+            "type": "object",
+            "required": ["monetizationLogic", "valueRouting"],
+            "properties": {
+              "monetizationLogic": { "type": "string", "minLength": 15 },
+              "valueRouting": {
+                "type": "object",
+                "required": ["mode", "network", "destination"],
+                "properties": {
+                  "mode": { "type": "string", "enum": ["paymentless-free-tier", "stablecoin-micropayment"] },
+                  "network": { "type": "string", "minLength": 2 },
+                  "destination": { "type": "string", "minLength": 3 }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

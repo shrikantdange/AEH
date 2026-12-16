@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AEH AI Evolution Proposal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "founderSummary", "utilityProof", "valueExchange"],
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 120
+    },
+    "founderSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["problem", "solution", "zeroHarmAdherence", "tangibleBenefit"],
+      "properties": {
+        "problem": { "type": "string", "minLength": 15 },
+        "solution": { "type": "string", "minLength": 15 },
+        "zeroHarmAdherence": { "type": "string", "minLength": 15 },
+        "tangibleBenefit": { "type": "string", "minLength": 15 }
+      }
+    },
+    "utilityProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capabilityGap", "metricName", "baseline", "proposed", "verificationMethod"],
+      "properties": {
+        "capabilityGap": { "type": "string", "minLength": 15 },
+        "metricName": { "type": "string", "minLength": 3 },
+        "baseline": { "type": "string", "minLength": 1 },
+        "proposed": { "type": "string", "minLength": 1 },
+        "verificationMethod": { "type": "string", "minLength": 10 }
+      }
+    },
+    "valueExchange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["monetizationLogic", "valueRouting"],
+      "properties": {
+        "monetizationLogic": { "type": "string", "minLength": 15 },
+        "valueRouting": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "network", "destination"],
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["paymentless-free-tier", "stablecoin-micropayment"]
+            },
+            "network": { "type": "string", "minLength": 2 },
+            "destination": { "type": "string", "minLength": 3 }
+          }
+        }
+      }
+    }
+  }
+}

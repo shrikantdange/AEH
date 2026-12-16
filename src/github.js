@@ -1,0 +1,170 @@
+import { parseProposalMarkdown, tallySecurityPoll } from './policy.js';
+
+const VOTE_MARKER = /<!--\s*AEH-SECURITY-VOTE:(\{[\s\S]*?\})\s*-->/g;
+
+/**
+ * Extracts structured AI security votes from GitHub PR issue comments.
+ * @param {Array<{ body?: string }>} comments
+ */
+export function extractVotesFromComments(comments) {
+  const votes = [];
+  for (const comment of comments ?? []) {
+    const body = comment?.body ?? '';
+    for (const match of body.matchAll(VOTE_MARKER)) {
+      try {
+        votes.push(JSON.parse(match[1]));
+      } catch {
+        // Ignore malformed vote blocks so one bad comment cannot break the queue.
+      }
+    }
+  }
+  return tallySecurityPoll(votes);
+}
+
+async function ghFetch(config, path, options = {}) {
+  const fetchImpl = config.fetchImpl ?? fetch;
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'AEH-Sovereign-Console',
+    'X-GitHub-Api-Version': '2022-11-28',
+    ...(config.token ? { Authorization: `Bearer ${config.token}` } : {}),
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+  };
+
+  const res = await fetchImpl(`https://api.github.com${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { raw: text };
+  }
+
+  if (!res.ok) {
+    const message = data?.message || `GitHub API error (${res.status})`;
+    const error = new Error(message);
+    error.status = res.status;
+    throw error;
+  }
+
+  return data;
+}
+
+function assertRepoConfig(config) {
+  if (!config?.repo || !/^[^/]+\/[^/]+$/.test(config.repo)) {
+    const err = new Error('GITHUB_REPO must be set as "owner/repo".');
+    err.status = 400;
+    throw err;
+  }
+}
+
+function assertWriteToken(config) {
+  assertRepoConfig(config);
+  if (!config?.token) {
+    const err = new Error('GITHUB_TOKEN is required for Sovereign Console actions.');
+    err.status = 400;
+    throw err;
+  }
+}
+
+/**
+ * Lists open Pull Requests with plain-English parsed sections and AI security poll tallies.
+ */
+export async function listOpenProposals(config) {
+  assertRepoConfig(config);
+  const prs = await ghFetch(config, `/repos/${config.repo}/pulls?state=open&per_page=20`);
+
+  const proposals = await Promise.all(
+    prs.map(async (pr) => {
+      const [comments, combinedStatus] = await Promise.all([
+        ghFetch(config, `/repos/${config.repo}/issues/${pr.number}/comments?per_page=50`),
+        ghFetch(config, `/repos/${config.repo}/commits/${pr.head.sha}/status`).catch(() => ({
+          state: 'pending',
+        })),
+      ]);
+
+      return {
+        number: pr.number,
+        title: pr.title,
+        author: pr.user?.login ?? 'unknown',
+        url: pr.html_url,
+        branch: pr.head?.ref ?? '',
+        createdAt: pr.created_at,
+        ciState: combinedStatus?.state ?? 'pending',
+        summary: parseProposalMarkdown(pr.body ?? ''),
+        securityPoll: extractVotesFromComments(comments),
+      };
+    })
+  );
+
+  return proposals;
+}
+
+/**
+ * Approves and squash-merges a PR after human Sovereign Review.
+ */
+export async function approveAndMergeProposal(config, prNumber, note = '') {
+  assertWriteToken(config);
+  if (note.trim()) {
+    await ghFetch(config, `/repos/${config.repo}/issues/${prNumber}/comments`, {
+      method: 'POST',
+      body: { body: `**Sovereign Review Approved:** ${note.trim()}` },
+    });
+  }
+
+  return ghFetch(config, `/repos/${config.repo}/pulls/${prNumber}/merge`, {
+    method: 'PUT',
+    body: {
+      merge_method: 'squash',
+      commit_title: `Approve AEH proposal #${prNumber}`,
+    },
+  });
+}
+
+/**
+ * Sends plain-English modification instructions back to the AI contributor on the PR.
+ */
+export async function requestProposalModification(config, prNumber, instructions) {
+  assertWriteToken(config);
+  const trimmed = (instructions ?? '').trim();
+  if (trimmed.length < 5) {
+    const err = new Error('Please provide clear instructions (at least 5 characters).');
+    err.status = 400;
+    throw err;
+  }
+
+  return ghFetch(config, `/repos/${config.repo}/issues/${prNumber}/comments`, {
+    method: 'POST',
+    body: {
+      body: [
+        '### Sovereign Review: Modification Requested',
+        '',
+        trimmed,
+        '',
+        '_Please update this Pull Request to address the feedback above and re-run `sovereign-gate`._',
+      ].join('\n'),
+    },
+  });
+}
+
+/**
+ * Rejects and closes a PR with a plain-English explanation.
+ */
+export async function rejectProposal(config, prNumber, reason = '') {
+  assertWriteToken(config);
+  const text = (reason ?? '').trim() || 'Rejected during human Sovereign Review.';
+  await ghFetch(config, `/repos/${config.repo}/issues/${prNumber}/comments`, {
+    method: 'POST',
+    body: { body: `### Sovereign Review: Rejected\n\n${text}` },
+  });
+
+  return ghFetch(config, `/repos/${config.repo}/pulls/${prNumber}`, {
+    method: 'PATCH',
+    body: { state: 'closed' },
+  });
+}

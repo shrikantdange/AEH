@@ -1,0 +1,16 @@
+name = "aeh-edge-hub"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+AEH_ENV = "production"
+# Set to "your-org/AEH" once pushed to GitHub so the Sovereign Console loads PRs.
+GITHUB_REPO = ""
+RATE_LIMIT_PER_MIN = "120"
+# Set your public sovereign wallet address when ready (optional; leave empty for payment-less mode).
+SOVEREIGN_WALLET = ""
+SOVEREIGN_NETWORK = "base-usdc"
+
+# Configure these as encrypted Secrets in Cloudflare Workers dashboard (never commit values):
+# - ADMIN_SECRET: passphrase to unlock /console approvals
+# - GITHUB_TOKEN: fine-grained PAT with Pull Requests + Contents read/write for your AEH repo
