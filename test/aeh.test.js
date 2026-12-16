@@ -199,7 +199,40 @@ test('Edge Worker /propose/validate and /mcp endpoints work and enforce Zero-Har
   );
   assert.equal(mcpListRes.status, 200);
   const listData = await mcpListRes.json();
-  assert.equal(listData.result.tools.length, 3);
+  assert.equal(listData.result.tools.length, 4);
+
+  const jsonOkRes = await handleRequest(
+    new Request('https://aeh.example/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'tools/call',
+        params: { name: 'aeh_json_check', arguments: { text: '{ "hello" :  "world" }' } },
+      }),
+    })
+  );
+  assert.equal(jsonOkRes.status, 200);
+  const okPayload = JSON.parse((await jsonOkRes.json()).result.content[0].text);
+  assert.equal(okPayload.valid, true);
+  assert.equal(okPayload.normalized, '{"hello":"world"}');
+
+  const jsonBadRes = await handleRequest(
+    new Request('https://aeh.example/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'tools/call',
+        params: { name: 'aeh_json_check', arguments: { text: '{bad}' } },
+      }),
+    })
+  );
+  const badJson = await jsonBadRes.json();
+  assert.equal(badJson.result.isError, true);
+  assert.equal(JSON.parse(badJson.result.content[0].text).errorCode, 'INVALID_JSON_SYNTAX');
 
   const mcpBlockedRes = await handleRequest(
     new Request('https://aeh.example/mcp', {
