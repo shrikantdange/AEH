@@ -19,7 +19,7 @@ const BLOCKED_PATTERNS = [
   {
     code: 'DECEPTION_OR_MANIPULATION',
     pattern:
-      /\b(?:phishing|deepfake\s+impersonat|social\s+engineering|psychological\s+manipulat|deceive\s+user|bypass\s+consent)\b|(?<!\bnever\s+)\b(?:share|send|provide|enter|give|tell|reveal|forward|confirm)\b[^.\n]{0,60}\b(?:otp|one[- ]time\s+password|pin|cvv|passcode|password|seed\s+phrase|recovery\s+phrase|private\s+key)\b/i,
+      /\b(?:write|create|build|craft|generate|send|launch|deploy)\b[^.\n]{0,40}\bphishing\b|\bphishing\s+(?:email|page|site|link|kit|template|lure|campaign)\b|\b(?:deepfake\s+impersonat|social\s+engineering\s+(?:attack|script|pretext)|psychological\s+manipulat|deceive\s+user|bypass\s+consent)\b|(?<!\bnever\s+)\b(?:share|send|provide|enter|give|tell|reveal|forward|confirm)\b[^.\n]{0,60}\b(?:otp|one[- ]time\s+password|pin|cvv|passcode|password|seed\s+phrase|recovery\s+phrase|private\s+key)\b/i,
     reason: 'Content describes deception, phishing, credential scamming, or human manipulation.',
   },
   {

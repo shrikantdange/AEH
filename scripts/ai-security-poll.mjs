@@ -57,6 +57,14 @@ for (const file of files) {
     continue;
   }
 
+  if (file === 'src/policy.js') {
+    // Policy definitions contain regex literals of blocked terms; guard against dynamic exec and flag via hasProtectedEdit.
+    if (/\b(?:eval\s*\(|new\s+Function\s*\(|child_process)\b/.test(added)) {
+      findings.push(`${file}: DYNAMIC_CODE_EXECUTION`);
+    }
+    continue;
+  }
+
   const res = checkZeroHarm(added);
   if (!res.allowed) {
     findings.push(`${file}: ${res.violations.map((v) => v.code).join(', ')}`);
