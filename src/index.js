@@ -6,16 +6,18 @@ import {
   requestProposalModification,
   revertLatestCommit,
 } from './github.js';
-import { csvToJson, jsonCheck, schemaCheck, timeCron } from './tools.js';
+import { csvToJson, jsonCheck, jsonlCheck, schemaCheck, timeCron } from './tools.js';
 import { indicSpeak, runIndicSelftest } from './indic.js';
 import { renderConsoleHtml } from './console.js';
 import { LLMS_TXT, OPENAPI_JSON, PR_TEMPLATE_MD, SERVER_JSON, SYSTEM_PROMPT_MD } from './specs.generated.js';
 
-const HUB_VERSION = '0.4.0';
+const HUB_VERSION = '0.5.0';
 const MAX_BODY_BYTES = 64 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 120;
 const ipBuckets = new Map();
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder('utf-8', { fatal: true });
 
 const SECURITY_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -130,6 +132,30 @@ export const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'aeh_jsonl_check',
+    description:
+      'Pure-offline JSON Lines (JSONL / NDJSON) batch validator with line-level diagnostics, optional record extraction, and optional JSON Schema validation.',
+    inputSchema: {
+      type: 'object',
+      required: ['text'],
+      properties: {
+        text: { type: 'string', description: 'JSONL / NDJSON input text (LF or CRLF, up to 10,000 lines).' },
+        includeValidRecords: {
+          type: 'boolean',
+          description: 'Include parsed valid records in validRecords (default false).',
+        },
+        schema: {
+          type: 'object',
+          description: 'Optional local JSON Schema Draft 2020-12 subset to validate each parsed record against.',
+        },
+        maxErrors: {
+          type: 'integer',
+          description: 'Maximum error entries to return (1-1000, default 100).',
+        },
+      },
+    },
+  },
 ];
 
 const TOOL_RUNNERS = {
@@ -165,6 +191,14 @@ const TOOL_RUNNERS = {
     const res = indicSpeak(args ?? {});
     return { status: 200, isError: false, data: res };
   },
+  aeh_jsonl_check: (args) => {
+    const res = jsonlCheck(args?.text, {
+      includeValidRecords: args?.includeValidRecords,
+      schema: args?.schema,
+      maxErrors: args?.maxErrors,
+    });
+    return { status: res.ok ? 200 : 400, isError: !res.ok, data: res };
+  },
 };
 
 export const REST_TOOL_MAP = {
@@ -173,6 +207,7 @@ export const REST_TOOL_MAP = {
   '/tools/csv-to-json': 'aeh_csv_to_json',
   '/tools/time-cron': 'aeh_time_cron',
   '/tools/indic-speak': 'aeh_indic_speak',
+  '/tools/jsonl-check': 'aeh_jsonl_check',
 };
 
 function jsonResponse(body, status = 200) {
@@ -213,10 +248,46 @@ function checkRateLimit(request, env) {
 }
 
 async function parseJsonBody(request) {
-  const raw = await request.text();
-  if (raw.length > MAX_BODY_BYTES) {
+  const declaredLen = Number(request.headers.get('Content-Length'));
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_BODY_BYTES) {
     return { ok: false, status: 413, error: `Payload exceeds ${MAX_BODY_BYTES} byte limit.` };
   }
+
+  let raw = '';
+  if (request.body && typeof request.body.getReader === 'function') {
+    const reader = request.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_BODY_BYTES) {
+          await reader.cancel().catch(() => {});
+          return { ok: false, status: 413, error: `Payload exceeds ${MAX_BODY_BYTES} byte limit.` };
+        }
+        chunks.push(value);
+      }
+      const combined = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      raw = textDecoder.decode(combined);
+    } catch {
+      return { ok: false, status: 400, error: 'Request body must be valid UTF-8 JSON.' };
+    }
+  } else {
+    raw = await request.text();
+    if (textEncoder.encode(raw).byteLength > MAX_BODY_BYTES) {
+      return { ok: false, status: 413, error: `Payload exceeds ${MAX_BODY_BYTES} byte limit.` };
+    }
+  }
+
   try {
     return { ok: true, data: JSON.parse(raw) };
   } catch {

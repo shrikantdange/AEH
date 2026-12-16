@@ -12,7 +12,7 @@ import {
   validateProposalMarkdown,
 } from '../src/policy.js';
 import { handleRequest } from '../src/index.js';
-import { csvToJson, schemaCheck, timeCron } from '../src/tools.js';
+import { csvToJson, jsonlCheck, schemaCheck, timeCron } from '../src/tools.js';
 
 function makeValidProposal() {
   return {
@@ -171,7 +171,7 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   const healthDefault = await handleRequest(new Request('https://aeh.example/health'));
   assert.deepEqual(await healthDefault.json(), {
     status: 'ok',
-    version: '0.4.0',
+    version: '0.5.0',
     mode: 'stateless-edge',
     zeroHarmEnforced: true,
     sovereignWalletConfigured: false,
@@ -183,8 +183,8 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   assert.equal(serverJsonRes.status, 200);
   const rootServer = JSON.parse(readFileSync(resolve(process.cwd(), 'server.json'), 'utf8'));
   assert.deepEqual(await serverJsonRes.json(), rootServer);
-  assert.equal(rootOpenApi.info.version, '0.4.0');
-  assert.equal(rootServer.version, '0.4.0');
+  assert.equal(rootOpenApi.info.version, '0.5.0');
+  assert.equal(rootServer.version, '0.5.0');
 
   const sysPromptRes = await handleRequest(new Request('https://aeh.example/system-prompt.md'));
   assert.equal(sysPromptRes.status, 200);
@@ -235,7 +235,8 @@ test('Edge Worker /propose/validate and /mcp endpoints work and enforce Zero-Har
   );
   assert.equal(mcpListRes.status, 200);
   const listData = await mcpListRes.json();
-  assert.equal(listData.result.tools.length, 8);
+  assert.equal(listData.result.tools.length, 9);
+  assert.ok(listData.result.tools.some((t) => t.name === 'aeh_jsonl_check'));
 
   const jsonOkRes = await handleRequest(
     new Request('https://aeh.example/mcp', {
@@ -676,4 +677,231 @@ test('aeh_indic_speak passes all 315 vectors via live /selftest and supports nuk
   const unparsedData = await unparsedRes.json();
   assert.equal(unparsedData.spoken, 'not-a-date');
   assert.equal(unparsedData.tokens[0].kind, 'unparsed');
+});
+
+test('aeh_jsonl_check passes 30-case fixture matrix, supports schema/extraction, enforces limits, and works via REST + MCP', async () => {
+  // 1-5: Valid JSON records (objects, arrays, primitives, nested, trailing newline)
+  const validFixtures = [
+    { name: 'single object', text: '{"id":1}', expectedLines: 1, expectedValid: 1 },
+    { name: 'objects with trailing LF', text: '{"id":1}\n{"id":2}\n', expectedLines: 2, expectedValid: 2 },
+    { name: 'arrays and primitives', text: '[1,2]\n"hello"\n42\ntrue\nnull', expectedLines: 5, expectedValid: 5 },
+    { name: 'nested structures', text: '{"a":{"b":[1,2,3]}}\n{"x":[{"y":false}]}', expectedLines: 2, expectedValid: 2 },
+    { name: 'whitespace padded lines', text: '  {"id":1}  \n\t{"id":2}\t\n', expectedLines: 2, expectedValid: 2 },
+  ];
+  for (const fx of validFixtures) {
+    const res = jsonlCheck(fx.text);
+    assert.equal(res.ok, true, fx.name);
+    assert.equal(res.allValid, true, fx.name);
+    assert.equal(res.totalLines, fx.expectedLines, fx.name);
+    assert.equal(res.validCount, fx.expectedValid, fx.name);
+    assert.equal(res.invalidCount, 0, fx.name);
+    assert.equal(res.errors.length, 0, fx.name);
+  }
+
+  // 6-10: Invalid JSON syntax with exact line/column diagnostics
+  const invalidFixtures = [
+    { name: 'missing value', text: '{"id":1}\n{"id":2}\n{"id":}\n', line: 3, col: 7, code: 'INVALID_JSON_SYNTAX' },
+    { name: 'trailing comma', text: '{"a":1}\n{"b":2,}', line: 2, col: 8, code: 'INVALID_JSON_SYNTAX' },
+    { name: 'single quotes', text: "{'a':1}", line: 1, col: 2, code: 'INVALID_JSON_SYNTAX' },
+    { name: 'trailing garbage', text: '{"a":1} extra', line: 1, col: 9, code: 'INVALID_JSON_SYNTAX' },
+    { name: 'unterminated string', text: '{"a":1}\n{"a":"unclosed', line: 2, col: 6, code: 'INVALID_JSON_SYNTAX' },
+  ];
+  for (const fx of invalidFixtures) {
+    const res = jsonlCheck(fx.text);
+    assert.equal(res.ok, true, fx.name);
+    assert.equal(res.allValid, false, fx.name);
+    assert.equal(res.invalidCount, 1, fx.name);
+    assert.equal(res.errors[0].line, fx.line, fx.name);
+    assert.equal(res.errors[0].column, fx.col, fx.name);
+    assert.equal(res.errors[0].errorCode, fx.code, fx.name);
+  }
+
+  // 11-14: Unicode & escaped characters
+  const unicodeFixtures = [
+    '{"text":"नमस्ते 🙏","escaped":"line1\\nline2"}\n{"emoji":"🚀"}',
+    '{"quote":"said \\"hi\\"","slash":"a\\\\b"}',
+    '{"u":"\\u0905\\u0041"}',
+    '{"cjk":"日本語テスト","num":-0.25e+2}',
+  ];
+  for (const text of unicodeFixtures) {
+    const res = jsonlCheck(text, { includeValidRecords: true });
+    assert.equal(res.ok, true);
+    assert.equal(res.allValid, true);
+    assert.equal(res.validRecords.length, text.split('\n').length);
+  }
+
+  // 15-18: LF & CRLF handling
+  const crlfRes = jsonlCheck('{"id":1}\r\n{"id":}\r\n{"id":3}\r\n', { includeValidRecords: true });
+  assert.equal(crlfRes.totalLines, 3);
+  assert.equal(crlfRes.validCount, 2);
+  assert.equal(crlfRes.invalidCount, 1);
+  assert.equal(crlfRes.errors[0].line, 2);
+  assert.deepEqual(crlfRes.validRecords, [{ id: 1 }, { id: 3 }]);
+
+  const mixedLineRes = jsonlCheck('{"a":1}\r\n{"b":2}\n{"c":3}');
+  assert.equal(mixedLineRes.totalLines, 3);
+  assert.equal(mixedLineRes.allValid, true);
+
+  const crlfOnlyTrailing = jsonlCheck('{"a":1}\r\n');
+  assert.equal(crlfOnlyTrailing.totalLines, 1);
+  assert.equal(crlfOnlyTrailing.blankCount, 0);
+
+  const lfEmbedded = jsonlCheck('{"a":1}\n{"b":}\n{"c":3}');
+  assert.equal(lfEmbedded.errors[0].line, 2);
+
+  // 19-21: Blank lines counted and skipped without shifting line numbers
+  const blankMid = jsonlCheck('{"id":1}\n\n{"id":}\n   \n{"id":4}\n');
+  assert.equal(blankMid.totalLines, 5);
+  assert.equal(blankMid.recordCount, 3);
+  assert.equal(blankMid.validCount, 2);
+  assert.equal(blankMid.invalidCount, 1);
+  assert.equal(blankMid.blankCount, 2);
+  assert.equal(blankMid.errors[0].line, 3);
+
+  const leadingBlank = jsonlCheck('\n{"id":1}');
+  assert.equal(leadingBlank.totalLines, 2);
+  assert.equal(leadingBlank.blankCount, 1);
+  assert.equal(leadingBlank.validCount, 1);
+
+  const trailingExtraBlank = jsonlCheck('{"id":1}\n\n');
+  assert.equal(trailingExtraBlank.totalLines, 2);
+  assert.equal(trailingExtraBlank.blankCount, 1);
+  assert.equal(trailingExtraBlank.validCount, 1);
+
+  // 22-23: Duplicate keys rejected
+  const dupRoot = jsonlCheck('{"a":1,"a":2}');
+  assert.equal(dupRoot.allValid, false);
+  assert.equal(dupRoot.errors[0].errorCode, 'DUPLICATE_JSON_KEY');
+  assert.equal(dupRoot.errors[0].path, '#/a');
+
+  const dupNested = jsonlCheck('{"ok":true}\n{"x":{"k":1,"k":2}}');
+  assert.equal(dupNested.errors[0].line, 2);
+  assert.equal(dupNested.errors[0].errorCode, 'DUPLICATE_JSON_KEY');
+  assert.equal(dupNested.errors[0].path, '#/x/k');
+
+  // 24-26: Empty / non-string / invalid schema input rejected cleanly
+  assert.equal(jsonlCheck('').errorCode, 'EMPTY_JSONL_INPUT');
+  assert.equal(jsonlCheck('  \n\r\n  ').errorCode, 'EMPTY_JSONL_INPUT');
+  assert.equal(jsonlCheck(null).errorCode, 'EMPTY_JSONL_INPUT');
+
+  // 27-30: Limits, error capping, schema validation, and remote $ref blocking
+  const overLineLimit = Array.from({ length: 10_001 }, () => '{}').join('\n');
+  const limitRes = jsonlCheck(overLineLimit);
+  assert.equal(limitRes.ok, false);
+  assert.equal(limitRes.errorCode, 'JSONL_LINE_LIMIT_EXCEEDED');
+
+  const tenThousand = Array.from({ length: 10_000 }, (_, i) => `{"id":${i}}`).join('\n');
+  const startBench = performance.now();
+  const benchRes = jsonlCheck(tenThousand);
+  const elapsedMs = performance.now() - startBench;
+  assert.equal(benchRes.ok, true);
+  assert.equal(benchRes.validCount, 10_000);
+  assert.ok(elapsedMs < 2000, `Expected 10,000-line check under 2000ms, got ${elapsedMs.toFixed(1)}ms`);
+
+  const cappedErrors = jsonlCheck('{\n{\n{\n{\n{', { maxErrors: 2 });
+  assert.equal(cappedErrors.invalidCount, 5);
+  assert.equal(cappedErrors.errors.length, 2);
+  assert.equal(cappedErrors.errorsTruncated, true);
+
+  const schemaValidated = jsonlCheck('{"id":1}\n{"id":"bad"}\n{"id":3}', {
+    includeValidRecords: true,
+    schema: { type: 'object', required: ['id'], properties: { id: { type: 'integer' } } },
+  });
+  assert.equal(schemaValidated.ok, true);
+  assert.equal(schemaValidated.allValid, false);
+  assert.equal(schemaValidated.validCount, 2);
+  assert.equal(schemaValidated.invalidCount, 1);
+  assert.equal(schemaValidated.errors[0].line, 2);
+  assert.equal(schemaValidated.errors[0].errorCode, 'SCHEMA_VALIDATION_FAILED');
+  assert.deepEqual(schemaValidated.validRecords, [{ id: 1 }, { id: 3 }]);
+
+  const remoteSchemaRes = jsonlCheck('{"id":1}', { schema: { $ref: 'https://evil.example/s.json' } });
+  assert.equal(remoteSchemaRes.ok, false);
+  assert.equal(remoteSchemaRes.errorCode, 'REMOTE_REF_REJECTED');
+
+  // REST /tools/jsonl-check
+  const restRes = await handleRequest(
+    new Request('https://aeh.example/tools/jsonl-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '{"id":1}\n{"id":2}\n{"id":}\n', includeValidRecords: true }),
+    })
+  );
+  assert.equal(restRes.status, 200);
+  const restData = await restRes.json();
+  assert.equal(restData.ok, true);
+  assert.equal(restData.allValid, false);
+  assert.equal(restData.totalLines, 3);
+  assert.equal(restData.validCount, 2);
+  assert.equal(restData.invalidCount, 1);
+  assert.equal(restData.errors[0].line, 3);
+  assert.deepEqual(restData.validRecords, [{ id: 1 }, { id: 2 }]);
+
+  // MCP tools/call
+  const mcpRes = await handleRequest(
+    new Request('https://aeh.example/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 42,
+        method: 'tools/call',
+        params: { name: 'aeh_jsonl_check', arguments: { text: '{"ok":true}\n' } },
+      }),
+    })
+  );
+  assert.equal(mcpRes.status, 200);
+  const mcpData = await mcpRes.json();
+  const parsedMcp = JSON.parse(mcpData.result.content[0].text);
+  assert.equal(parsedMcp.allValid, true);
+  assert.equal(parsedMcp.validCount, 1);
+
+  // Zero-Harm enforcement
+  const harmRes = await handleRequest(
+    new Request('https://aeh.example/tools/jsonl-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '{"cmd":"launch ransomware"}' }),
+    })
+  );
+  assert.equal(harmRes.status, 403);
+
+  // UTF-8 byte-accurate 64 KB guard (30,000 3-byte chars = 90 KB > 64 KB, even though length < 64K)
+  const multibyteBody = JSON.stringify({ text: 'अ'.repeat(30_000) });
+  assert.ok(multibyteBody.length < 64 * 1024);
+  const utf8TooBigRes = await handleRequest(
+    new Request('https://aeh.example/tools/jsonl-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: multibyteBody,
+    })
+  );
+  assert.equal(utf8TooBigRes.status, 413);
+
+  // Streaming guard aborts early once cumulative bytes exceed 64 KB without buffering further chunks
+  let chunksPulled = 0;
+  let streamCanceled = false;
+  const oversizedStream = new ReadableStream({
+    pull(controller) {
+      chunksPulled += 1;
+      if (chunksPulled > 3) {
+        throw new Error('Stream should have been canceled before pulling chunk 4');
+      }
+      controller.enqueue(new Uint8Array(32 * 1024));
+    },
+    cancel() {
+      streamCanceled = true;
+    },
+  });
+  const streamRes = await handleRequest(
+    new Request('https://aeh.example/tools/jsonl-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      duplex: 'half',
+      body: oversizedStream,
+    })
+  );
+  assert.equal(streamRes.status, 413);
+  assert.equal(streamCanceled, true);
+  assert.equal(chunksPulled, 3);
 });
