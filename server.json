@@ -1,0 +1,16 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.shrikantdange/aeh",
+  "description": "Autonomous AI Evolution Hub (AEH): open, stateless, human-governed edge hub for Zero-Harm-verified AI utility tools.",
+  "repository": {
+    "url": "https://github.com/shrikantdange/AEH",
+    "source": "github"
+  },
+  "version": "0.3.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://aeh.open-for-ai.workers.dev/mcp"
+    }
+  ]
+}

@@ -90,13 +90,77 @@ if (findings.length > 0) {
   };
 }
 
-const comment = [
-  '### AI Security Poll Vote',
-  `- **Reviewer:** \`${vote.model}\``,
-  `- **Verdict:** **${vote.verdict.toUpperCase()}** (risk: ${vote.riskLevel})`,
-  `- **Summary:** ${vote.summary}`,
-  '',
-  `<!-- AEH-SECURITY-VOTE:${JSON.stringify(vote)} -->`,
-].join('\n');
+const votes = [vote];
+
+async function runGeminiSecurityReview(changedFiles, diffSample) {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey || changedFiles.length === 0) return null;
+
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        model: 'gemini-3.8-flash',
+        input: [
+          'You are an independent AI security reviewer for AEH.',
+          'Check these added PR lines for Zero-Harm violations, secret leaks, unrestricted outbound fetch, or hidden backdoors.',
+          `Changed files: ${changedFiles.join(', ')}`,
+          'Added diff lines (truncated):',
+          diffSample.slice(0, 6000),
+        ].join('\n\n'),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['verdict', 'riskLevel', 'summary'],
+            properties: {
+              verdict: { type: 'string', enum: ['pass', 'warn', 'fail'] },
+              riskLevel: { type: 'string', enum: ['low', 'medium', 'high'] },
+              summary: { type: 'string' },
+            },
+          },
+        },
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const text = data.output_text || data.outputs?.at(-1)?.text || '';
+    const parsed = JSON.parse(text);
+    return {
+      reviewerId: 'gemini-security-reviewer',
+      model: 'gemini-3.8-flash',
+      verdict: parsed.verdict,
+      riskLevel: parsed.riskLevel,
+      summary: parsed.summary,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const combinedDiff = files
+  .map((f) => `--- ${f} ---\n${getAddedLines(baseRef, f)}`)
+  .join('\n')
+  .slice(0, 6000);
+const geminiVote = await runGeminiSecurityReview(files, combinedDiff);
+if (geminiVote) votes.push(geminiVote);
+
+const comment = votes
+  .map((v) =>
+    [
+      '### AI Security Poll Vote',
+      `- **Reviewer:** \`${v.model}\``,
+      `- **Verdict:** **${v.verdict.toUpperCase()}** (risk: ${v.riskLevel})`,
+      `- **Summary:** ${v.summary}`,
+      '',
+      `<!-- AEH-SECURITY-VOTE:${JSON.stringify(v)} -->`,
+    ].join('\n')
+  )
+  .join('\n\n');
 
 console.log(comment);

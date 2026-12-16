@@ -190,3 +190,42 @@ export async function rejectProposal(config, prNumber, reason = '') {
     body: { state: 'closed' },
   });
 }
+
+/**
+ * 1-Click Rollback: creates a revert commit on main pointing to the previous commit's tree.
+ */
+export async function revertLatestCommit(config, reason = '') {
+  assertWriteToken(config);
+  const commits = await ghFetch(config, `/repos/${config.repo}/commits?sha=main&per_page=2`);
+  const head = commits?.[0];
+  const parent = head?.parents?.[0];
+  if (!head?.sha || !parent?.sha) {
+    const err = new Error('No parent commit available to roll back.');
+    err.status = 400;
+    throw err;
+  }
+
+  const parentCommit = await ghFetch(config, `/repos/${config.repo}/git/commits/${parent.sha}`);
+  const firstLine = (head.commit?.message || head.sha.slice(0, 7)).split('\n')[0];
+  const note = (reason ?? '').trim() || 'Rolled back from AEH Sovereign Console.';
+
+  const newCommit = await ghFetch(config, `/repos/${config.repo}/git/commits`, {
+    method: 'POST',
+    body: {
+      message: `Rollback: ${firstLine}\n\n${note}`,
+      tree: parentCommit.tree.sha,
+      parents: [head.sha],
+    },
+  });
+
+  await ghFetch(config, `/repos/${config.repo}/git/refs/heads/main`, {
+    method: 'PATCH',
+    body: { sha: newCommit.sha },
+  });
+
+  return {
+    revertedCommit: head.sha,
+    restoredTreeFrom: parent.sha,
+    rollbackCommit: newCommit.sha,
+  };
+}

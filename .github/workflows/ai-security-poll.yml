@@ -23,6 +23,8 @@ jobs:
 
       - name: Run automated AI Security Poll check
         id: poll
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           node scripts/ai-security-poll.mjs > poll-comment.md
           cat poll-comment.md

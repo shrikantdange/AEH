@@ -4,10 +4,13 @@ import {
   listOpenProposals,
   rejectProposal,
   requestProposalModification,
+  revertLatestCommit,
 } from './github.js';
+import { csvToJson, jsonCheck, schemaCheck, timeCron } from './tools.js';
 import { renderConsoleHtml } from './console.js';
-import { LLMS_TXT, OPENAPI_JSON } from './specs.generated.js';
+import { LLMS_TXT, OPENAPI_JSON, SERVER_JSON } from './specs.generated.js';
 
+const HUB_VERSION = '0.3.0';
 const MAX_BODY_BYTES = 64 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 120;
@@ -35,7 +38,7 @@ const MCP_TOOLS = [
   {
     name: 'aeh_validate_proposal',
     description:
-      'Validate an AI upgrade proposal against Zero-Harm, Founder Summary, Pure Utility Proof, and Economic Value Exchange rules.',
+      'Validate an AI upgrade proposal against Zero-Harm, Founder Summary, Pure Utility Proof, Network Policy, and Economic Value Exchange rules.',
     inputSchema: {
       type: 'object',
       required: ['proposal'],
@@ -57,8 +60,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'aeh_json_check',
-    description:
-      'Pure-offline strict JSON validator and canonical normalizer with self-healing error location hints.',
+    description: 'Pure-offline strict JSON validator and canonical normalizer with self-healing error hints.',
     inputSchema: {
       type: 'object',
       required: ['text'],
@@ -67,7 +69,85 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'aeh_schema_check',
+    description:
+      'Pure-offline JSON Schema Draft 2020-12 subset validator (type, required, enum, const, minLength, properties, items, local-only $ref).',
+    inputSchema: {
+      type: 'object',
+      required: ['schema', 'instance'],
+      properties: {
+        schema: { type: 'object', description: 'JSON Schema object (remote $ref rejected).' },
+        instance: { description: 'JSON value to validate against schema.' },
+      },
+    },
+  },
+  {
+    name: 'aeh_csv_to_json',
+    description: 'Pure-offline RFC-4180 CSV to JSON converter supporting quoted fields and custom delimiters.',
+    inputSchema: {
+      type: 'object',
+      required: ['csv'],
+      properties: {
+        csv: { type: 'string', description: 'CSV text to convert.' },
+        delimiter: { type: 'string', description: 'Single-character delimiter (default ",").' },
+        hasHeader: { type: 'boolean', description: 'Treat first row as object keys (default true).' },
+      },
+    },
+  },
+  {
+    name: 'aeh_time_cron',
+    description: 'Pure-offline DST-safe IANA timezone converter and 5-field UTC cron next-run calculator.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['convert', 'cron'], description: 'Operation mode.' },
+        timestamp: { type: 'string', description: 'Optional ISO-8601 timestamp (defaults to now).' },
+        timeZone: { type: 'string', description: 'Target IANA timeZone for convert mode (e.g. America/New_York).' },
+        expression: { type: 'string', description: '5-field cron expression for cron mode.' },
+        count: { type: 'integer', description: 'Number of next runs to compute (1-10, default 5).' },
+      },
+    },
+  },
 ];
+
+const TOOL_RUNNERS = {
+  aeh_zero_harm_check: (args) => {
+    const check = checkZeroHarm(args?.content ?? '');
+    return { status: check.allowed ? 200 : 403, isError: !check.allowed, data: check };
+  },
+  aeh_validate_proposal: (args) => {
+    const res = validateProposal(args?.proposal);
+    return { status: res.status, isError: !res.ok, data: res };
+  },
+  aeh_security_poll_tally: (args) => {
+    const res = tallySecurityPoll(args?.votes);
+    return { status: res.status, isError: !res.ok, data: res };
+  },
+  aeh_json_check: (args) => {
+    const res = jsonCheck(args?.text);
+    return { status: res.valid ? 200 : 400, isError: !res.valid, data: res };
+  },
+  aeh_schema_check: (args) => {
+    const res = schemaCheck({ schema: args?.schema, instance: args?.instance });
+    return { status: res.valid ? 200 : 400, isError: !res.valid, data: res };
+  },
+  aeh_csv_to_json: (args) => {
+    const res = csvToJson(args?.csv, { delimiter: args?.delimiter, hasHeader: args?.hasHeader });
+    return { status: res.ok ? 200 : 400, isError: !res.ok, data: res };
+  },
+  aeh_time_cron: (args) => {
+    const res = timeCron(args ?? {});
+    return { status: res.ok ? 200 : 400, isError: !res.ok, data: res };
+  },
+};
+
+const REST_TOOL_MAP = {
+  '/tools/json-check': 'aeh_json_check',
+  '/tools/schema-check': 'aeh_schema_check',
+  '/tools/csv-to-json': 'aeh_csv_to_json',
+  '/tools/time-cron': 'aeh_time_cron',
+};
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body, null, 2), {
@@ -172,6 +252,10 @@ function handleMcp(rpc) {
     );
   }
 
+  if (rpc.method === 'notifications/initialized' || rpc.method.startsWith('notifications/')) {
+    return new Response(null, { status: 202, headers: SECURITY_HEADERS });
+  }
+
   if (rpc.method === 'initialize') {
     return jsonResponse({
       jsonrpc: '2.0',
@@ -179,7 +263,7 @@ function handleMcp(rpc) {
       result: {
         protocolVersion: '2025-03-26',
         capabilities: { tools: {} },
-        serverInfo: { name: 'aeh-edge-hub', version: '0.2.0' },
+        serverInfo: { name: 'aeh-edge-hub', version: HUB_VERSION },
       },
     });
   }
@@ -194,81 +278,23 @@ function handleMcp(rpc) {
 
   if (rpc.method === 'tools/call') {
     const toolName = rpc.params?.name;
-    const args = rpc.params?.arguments ?? {};
-
-    if (toolName === 'aeh_zero_harm_check') {
-      const check = checkZeroHarm(args.content ?? '');
-      return jsonResponse({
-        jsonrpc: '2.0',
-        id: rpc.id ?? null,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(check) }],
-          isError: !check.allowed,
-        },
-      });
+    const runner = TOOL_RUNNERS[toolName];
+    if (!runner) {
+      return jsonResponse(
+        { jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32601, message: `Unknown tool: ${toolName}` } },
+        404
+      );
     }
 
-    if (toolName === 'aeh_validate_proposal') {
-      const result = validateProposal(args.proposal);
-      return jsonResponse({
-        jsonrpc: '2.0',
-        id: rpc.id ?? null,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(result) }],
-          isError: !result.ok,
-        },
-      });
-    }
-
-    if (toolName === 'aeh_security_poll_tally') {
-      const result = tallySecurityPoll(args.votes);
-      return jsonResponse({
-        jsonrpc: '2.0',
-        id: rpc.id ?? null,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(result) }],
-          isError: !result.ok,
-        },
-      });
-    }
-
-    if (toolName === 'aeh_json_check') {
-      const raw = typeof args.text === 'string' ? args.text : '';
-      try {
-        const parsed = JSON.parse(raw);
-        const normalized = JSON.stringify(parsed);
-        const out = {
-          valid: true,
-          networkPolicy: 'pure-offline',
-          rootType: Array.isArray(parsed) ? 'array' : parsed === null ? 'null' : typeof parsed,
-          byteSavings: Math.max(0, raw.length - normalized.length),
-          normalized,
-        };
-        return jsonResponse({
-          jsonrpc: '2.0',
-          id: rpc.id ?? null,
-          result: { content: [{ type: 'text', text: JSON.stringify(out) }], isError: false },
-        });
-      } catch (err) {
-        const out = {
-          valid: false,
-          networkPolicy: 'pure-offline',
-          errorCode: 'INVALID_JSON_SYNTAX',
-          message: err.message,
-          example: '{"key": "value"}',
-        };
-        return jsonResponse({
-          jsonrpc: '2.0',
-          id: rpc.id ?? null,
-          result: { content: [{ type: 'text', text: JSON.stringify(out) }], isError: true },
-        });
-      }
-    }
-
-    return jsonResponse(
-      { jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32601, message: `Unknown tool: ${toolName}` } },
-      404
-    );
+    const out = runner(rpc.params?.arguments ?? {});
+    return jsonResponse({
+      jsonrpc: '2.0',
+      id: rpc.id ?? null,
+      result: {
+        content: [{ type: 'text', text: JSON.stringify(out.data) }],
+        isError: out.isError,
+      },
+    });
   }
 
   return jsonResponse(
@@ -297,16 +323,19 @@ export async function handleRequest(request, env = {}) {
   if (request.method === 'GET' && path === '/') {
     return jsonResponse({
       name: 'Autonomous AI Evolution Hub (AEH)',
+      version: HUB_VERSION,
       mandate: ZERO_HARM_MANDATE,
       discovery: {
         llmsTxt: '/llms.txt',
         openapi: '/openapi.json',
         mcp: '/mcp',
         mcpManifest: '/.well-known/mcp.json',
+        serverJson: '/server.json',
         health: '/health',
         validateProposal: '/propose/validate',
         securityPoll: '/security/poll',
         sovereignConsole: '/console',
+        tools: Object.keys(REST_TOOL_MAP),
       },
     });
   }
@@ -315,12 +344,13 @@ export async function handleRequest(request, env = {}) {
     const origin = url.origin;
     return jsonResponse({
       name: 'aeh-edge-hub',
-      version: '0.2.0',
+      version: HUB_VERSION,
       description: 'Open, human-governed serverless edge hub for Zero-Harm-verified AI utility tools.',
       transport: { type: 'streamable-http', endpoint: `${origin}/mcp` },
       discovery: {
         llmsTxt: `${origin}/llms.txt`,
         openapi: `${origin}/openapi.json`,
+        serverJson: `${origin}/server.json`,
       },
       security: {
         zeroHarmMandate: true,
@@ -339,10 +369,15 @@ export async function handleRequest(request, env = {}) {
     return textResponse(OPENAPI_JSON, 'application/json; charset=utf-8');
   }
 
+  if (request.method === 'GET' && path === '/server.json') {
+    return textResponse(SERVER_JSON, 'application/json; charset=utf-8');
+  }
+
   if (request.method === 'GET' && path === '/health') {
     const wallet = (env?.SOVEREIGN_WALLET ?? '').trim();
     return jsonResponse({
       status: 'ok',
+      version: HUB_VERSION,
       mode: 'stateless-edge',
       zeroHarmEnforced: true,
       sovereignWalletConfigured: wallet.length > 0,
@@ -374,6 +409,13 @@ export async function handleRequest(request, env = {}) {
         return jsonResponse({ proposals });
       }
 
+      if (request.method === 'POST' && path === '/console/api/rollback') {
+        const parsed = await parseJsonBody(request);
+        if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
+        const result = await revertLatestCommit(ghConfig, parsed.data?.reason ?? '');
+        return jsonResponse({ ok: true, action: 'rolled_back', result });
+      }
+
       const actionMatch = path.match(/^\/console\/api\/proposals\/(\d+)\/(approve|modify|reject)$/);
       if (request.method === 'POST' && actionMatch) {
         const prNumber = Number(actionMatch[1]);
@@ -395,6 +437,26 @@ export async function handleRequest(request, env = {}) {
     } catch (err) {
       return jsonResponse({ error: err.message }, err.status || 502);
     }
+  }
+
+  if (request.method === 'POST' && Object.hasOwn(REST_TOOL_MAP, path)) {
+    const parsed = await parseJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ ok: false, code: 'INVALID_JSON', errors: [parsed.error] }, parsed.status);
+
+    const zeroHarm = checkZeroHarm(parsed.data);
+    if (!zeroHarm.allowed) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'ZERO_HARM_VIOLATION',
+          errors: zeroHarm.violations.map((v) => `${v.code}: ${v.reason}`),
+        },
+        403
+      );
+    }
+
+    const out = TOOL_RUNNERS[REST_TOOL_MAP[path]](parsed.data);
+    return jsonResponse(out.data, out.status);
   }
 
   if (request.method === 'POST' && path === '/propose/validate') {

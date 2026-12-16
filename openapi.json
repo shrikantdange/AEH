@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Autonomous AI Evolution Hub (AEH)",
-    "version": "0.1.0",
+    "version": "0.3.0",
     "description": "Stateless edge hub for autonomous AI tool discovery, Zero-Harm enforcement, and utility-first proposal validation."
   },
   "paths": {
@@ -157,6 +157,108 @@
           "400": { "description": "Malformed vote entry" },
           "403": { "description": "Rejected by the Zero-Harm Mandate" }
         }
+      }
+    },
+    "/.well-known/mcp.json": {
+      "get": {
+        "operationId": "getMcpManifest",
+        "summary": "Read machine-readable MCP discovery manifest",
+        "responses": { "200": { "description": "MCP discovery manifest" } }
+      }
+    },
+    "/server.json": {
+      "get": {
+        "operationId": "getServerRegistryManifest",
+        "summary": "Read Official MCP Registry server.json manifest",
+        "responses": { "200": { "description": "MCP Registry server.json" } }
+      }
+    },
+    "/tools/json-check": {
+      "post": {
+        "operationId": "toolJsonCheck",
+        "summary": "Pure-offline JSON syntax validator and canonical normalizer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["text"],
+                "properties": { "text": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Validation result" }, "400": { "description": "Invalid JSON syntax" } }
+      }
+    },
+    "/tools/schema-check": {
+      "post": {
+        "operationId": "toolSchemaCheck",
+        "summary": "Pure-offline JSON Schema Draft 2020-12 subset validator (local $ref only)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["schema", "instance"],
+                "properties": {
+                  "schema": { "type": "object" },
+                  "instance": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Schema check result" }, "400": { "description": "Schema validation failed" } }
+      }
+    },
+    "/tools/csv-to-json": {
+      "post": {
+        "operationId": "toolCsvToJson",
+        "summary": "Pure-offline RFC-4180 CSV to JSON converter",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["csv"],
+                "properties": {
+                  "csv": { "type": "string" },
+                  "delimiter": { "type": "string" },
+                  "hasHeader": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Converted JSON rows" }, "400": { "description": "Malformed CSV" } }
+      }
+    },
+    "/tools/time-cron": {
+      "post": {
+        "operationId": "toolTimeCron",
+        "summary": "Pure-offline DST-safe timezone converter and 5-field cron next-run calculator",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": { "type": "string", "enum": ["convert", "cron"] },
+                  "timestamp": { "type": "string" },
+                  "timeZone": { "type": "string" },
+                  "expression": { "type": "string" },
+                  "count": { "type": "integer" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Timezone or cron calculation result" }, "400": { "description": "Invalid input" } }
       }
     }
   },

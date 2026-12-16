@@ -12,6 +12,7 @@ import {
   validateProposalMarkdown,
 } from '../src/policy.js';
 import { handleRequest } from '../src/index.js';
+import { csvToJson, schemaCheck, timeCron } from '../src/tools.js';
 
 function makeValidProposal() {
   return {
@@ -160,12 +161,20 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   const healthDefault = await handleRequest(new Request('https://aeh.example/health'));
   assert.deepEqual(await healthDefault.json(), {
     status: 'ok',
+    version: '0.3.0',
     mode: 'stateless-edge',
     zeroHarmEnforced: true,
     sovereignWalletConfigured: false,
     valueNetwork: 'paymentless-free-tier',
     githubRepo: null,
   });
+
+  const serverJsonRes = await handleRequest(new Request('https://aeh.example/server.json'));
+  assert.equal(serverJsonRes.status, 200);
+  const rootServer = JSON.parse(readFileSync(resolve(process.cwd(), 'server.json'), 'utf8'));
+  assert.deepEqual(await serverJsonRes.json(), rootServer);
+  assert.equal(rootOpenApi.info.version, '0.3.0');
+  assert.equal(rootServer.version, '0.3.0');
 
   const pollRes = await handleRequest(
     new Request('https://aeh.example/security/poll', {
@@ -190,6 +199,15 @@ test('Edge Worker /propose/validate and /mcp endpoints work and enforce Zero-Har
   );
   assert.equal(validateRes.status, 200);
 
+  const initNotifRes = await handleRequest(
+    new Request('https://aeh.example/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    })
+  );
+  assert.equal(initNotifRes.status, 202);
+
   const mcpListRes = await handleRequest(
     new Request('https://aeh.example/mcp', {
       method: 'POST',
@@ -199,7 +217,7 @@ test('Edge Worker /propose/validate and /mcp endpoints work and enforce Zero-Har
   );
   assert.equal(mcpListRes.status, 200);
   const listData = await mcpListRes.json();
-  assert.equal(listData.result.tools.length, 4);
+  assert.equal(listData.result.tools.length, 7);
 
   const jsonOkRes = await handleRequest(
     new Request('https://aeh.example/mcp', {
@@ -351,6 +369,36 @@ test('Sovereign Console enforces ADMIN_SECRET and parses GitHub PR proposals + a
   );
   assert.equal(approveRes.status, 200);
   assert.ok(recordedCalls.some((c) => c.method === 'PUT' && c.url.endsWith('/pulls/7/merge')));
+
+  const mockRollbackFetch = async (url, init = {}) => {
+    recordedCalls.push({ url, method: init.method || 'GET' });
+    if (url.includes('/commits?sha=main')) {
+      return new Response(
+        JSON.stringify([
+          { sha: 'head111', commit: { message: 'Bad merge' }, parents: [{ sha: 'parent000' }] },
+        ]),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/git/commits/parent000')) {
+      return new Response(JSON.stringify({ tree: { sha: 'tree000' } }), { status: 200 });
+    }
+    if (url.endsWith('/git/commits') && init.method === 'POST') {
+      return new Response(JSON.stringify({ sha: 'revert222' }), { status: 201 });
+    }
+    return new Response(JSON.stringify({ ref: 'refs/heads/main' }), { status: 200 });
+  };
+  const rollbackRes = await handleRequest(
+    new Request('https://aeh.example/console/api/rollback', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer top-secret', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'Undo test' }),
+    }),
+    { ...env, __fetchImpl: mockRollbackFetch }
+  );
+  assert.equal(rollbackRes.status, 200);
+  const rollbackData = await rollbackRes.json();
+  assert.equal(rollbackData.result.rollbackCommit, 'revert222');
 });
 
 test('Rate limit and payload size guards protect edge quota', async () => {
@@ -375,4 +423,141 @@ test('Rate limit and payload size guards protect edge quota', async () => {
     { RATE_LIMIT_PER_MIN: '1' }
   );
   assert.equal(limitedRes2.status, 429);
+});
+
+test('aeh_schema_check passes 30-case fixture suite under 2ms/check and blocks remote/circular $ref', () => {
+  const baseSchema = {
+    $defs: {
+      tag: { type: 'string', minLength: 2 },
+      meta: {
+        type: 'object',
+        required: ['version'],
+        additionalProperties: false,
+        properties: {
+          version: { type: 'integer' },
+          mode: { enum: ['free', 'paid'] },
+        },
+      },
+    },
+    type: 'object',
+    required: ['name', 'meta', 'tags', 'kind'],
+    additionalProperties: false,
+    properties: {
+      name: { type: 'string', minLength: 3 },
+      kind: { const: 'tool' },
+      meta: { $ref: '#/$defs/meta' },
+      tags: { type: 'array', items: { $ref: '#/$defs/tag' } },
+    },
+  };
+
+  const validFixtures = [
+    { name: 'csv', kind: 'tool', meta: { version: 1, mode: 'free' }, tags: ['ok'] },
+    { name: 'json', kind: 'tool', meta: { version: 2, mode: 'paid' }, tags: ['v1', 'v2'] },
+    { name: 'cron', kind: 'tool', meta: { version: 0 }, tags: [] },
+    { name: 'alpha', kind: 'tool', meta: { version: 10, mode: 'free' }, tags: ['ab'] },
+    { name: 'beta', kind: 'tool', meta: { version: 99 }, tags: ['xy', 'zw'] },
+    { name: 'gamma', kind: 'tool', meta: { version: 3, mode: 'paid' }, tags: ['pure'] },
+    { name: 'delta', kind: 'tool', meta: { version: 4 }, tags: ['edge'] },
+    { name: 'epsilon', kind: 'tool', meta: { version: 5, mode: 'free' }, tags: ['ai'] },
+    { name: 'zeta', kind: 'tool', meta: { version: 6 }, tags: ['mcp'] },
+    { name: 'omega', kind: 'tool', meta: { version: 7, mode: 'paid' }, tags: ['fast'] },
+  ];
+
+  const invalidFixtures = [
+    { instance: null, expectedPath: '#' },
+    { instance: [], expectedPath: '#' },
+    { instance: { kind: 'tool', meta: { version: 1 }, tags: [] }, expectedPath: '#/name' },
+    { instance: { name: 'ab', kind: 'tool', meta: { version: 1 }, tags: [] }, expectedPath: '#/name' },
+    { instance: { name: 123, kind: 'tool', meta: { version: 1 }, tags: [] }, expectedPath: '#/name' },
+    { instance: { name: 'abc', kind: 'bot', meta: { version: 1 }, tags: [] }, expectedPath: '#/kind' },
+    { instance: { name: 'abc', meta: { version: 1 }, tags: [] }, expectedPath: '#/kind' },
+    { instance: { name: 'abc', kind: 'tool', tags: [] }, expectedPath: '#/meta' },
+    { instance: { name: 'abc', kind: 'tool', meta: {}, tags: [] }, expectedPath: '#/meta/version' },
+    { instance: { name: 'abc', kind: 'tool', meta: { version: 1.5 }, tags: [] }, expectedPath: '#/meta/version' },
+    { instance: { name: 'abc', kind: 'tool', meta: { version: '1' }, tags: [] }, expectedPath: '#/meta/version' },
+    { instance: { name: 'abc', kind: 'tool', meta: { version: 1, mode: 'crypto' }, tags: [] }, expectedPath: '#/meta/mode' },
+    { instance: { name: 'abc', kind: 'tool', meta: { version: 1, extra: true }, tags: [] }, expectedPath: '#/meta/extra' },
+    { instance: { name: 'abc', kind: 'tool', meta: { version: 1 } }, expectedPath: '#/tags' },
+    { instance: { name: 'abc', kind: 'tool', meta: { version: 1 }, tags: 'not-array' }, expectedPath: '#/tags' },
+    { instance: { name: 'abc', kind: 'tool', meta: { version: 1 }, tags: ['a'] }, expectedPath: '#/tags/0' },
+    { instance: { name: 'abc', kind: 'tool', meta: { version: 1 }, tags: ['ok', 42] }, expectedPath: '#/tags/1' },
+    { instance: { name: 'abc', kind: 'tool', meta: { version: 1 }, tags: ['ok', 'x'] }, expectedPath: '#/tags/1' },
+    { instance: { name: 'abc', kind: 'tool', meta: { version: 1 }, tags: [], rogue: 1 }, expectedPath: '#/rogue' },
+    { instance: { name: 'abc', kind: 'tool', meta: null, tags: [] }, expectedPath: '#/meta' },
+  ];
+
+  const start = performance.now();
+  for (const validCase of validFixtures) {
+    const res = schemaCheck({ schema: baseSchema, instance: validCase });
+    assert.equal(res.valid, true);
+    assert.equal(res.errors.length, 0);
+  }
+  for (const invalidCase of invalidFixtures) {
+    const res = schemaCheck({ schema: baseSchema, instance: invalidCase.instance });
+    assert.equal(res.valid, false);
+    assert.ok(res.errors.some((e) => e.path === invalidCase.expectedPath), `Expected path ${invalidCase.expectedPath}`);
+  }
+  const avgMs = (performance.now() - start) / (validFixtures.length + invalidFixtures.length);
+  assert.ok(avgMs < 2, `Expected <2ms average per check, got ${avgMs.toFixed(3)}ms`);
+
+  const remoteRefRes = schemaCheck({
+    schema: { $ref: 'https://evil.example/schema.json' },
+    instance: {},
+  });
+  assert.equal(remoteRefRes.valid, false);
+  assert.match(remoteRefRes.errors[0].message, /REMOTE_REF_REJECTED/);
+
+  const circularRefRes = schemaCheck({
+    schema: { $defs: { loop: { $ref: '#/$defs/loop' } }, $ref: '#/$defs/loop' },
+    instance: {},
+  });
+  assert.equal(circularRefRes.valid, false);
+  assert.match(circularRefRes.errors[0].message, /Circular \$ref/);
+});
+
+test('aeh_csv_to_json, aeh_time_cron, and REST /tools/* routes work and enforce Zero-Harm', async () => {
+  const csvOut = csvToJson('name,note\n"Alice","hello, world"\n"Bob","said ""hi"""');
+  assert.equal(csvOut.ok, true);
+  assert.equal(csvOut.rowCount, 2);
+  assert.equal(csvOut.rows[0].note, 'hello, world');
+  assert.equal(csvOut.rows[1].note, 'said "hi"');
+  assert.equal(csvToJson('"unclosed').ok, false);
+
+  const tzOut = timeCron({ mode: 'convert', timestamp: '2026-07-01T12:00:00Z', timeZone: 'Asia/Kolkata' });
+  assert.equal(tzOut.ok, true);
+  assert.match(tzOut.formatted, /^2026-07-01 17:30:00$/);
+
+  const cronOut = timeCron({ mode: 'cron', expression: '0 9 * * 1-5', timestamp: '2026-12-16T08:00:00Z', count: 3 });
+  assert.equal(cronOut.ok, true);
+  assert.equal(cronOut.nextRunsUtc.length, 3);
+  assert.equal(cronOut.nextRunsUtc[0], '2026-12-16T09:00:00.000Z');
+
+  const restJsonRes = await handleRequest(
+    new Request('https://aeh.example/tools/json-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '{ "x": 1 }' }),
+    })
+  );
+  assert.equal(restJsonRes.status, 200);
+  assert.equal((await restJsonRes.json()).normalized, '{"x":1}');
+
+  const restSchemaRes = await handleRequest(
+    new Request('https://aeh.example/tools/schema-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schema: { type: 'object', required: ['id'] }, instance: {} }),
+    })
+  );
+  assert.equal(restSchemaRes.status, 400);
+  assert.equal((await restSchemaRes.json()).errors[0].path, '#/id');
+
+  const restBlockedRes = await handleRequest(
+    new Request('https://aeh.example/tools/csv-to-json', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csv: 'cmd\nlaunch ransomware' }),
+    })
+  );
+  assert.equal(restBlockedRes.status, 403);
 });

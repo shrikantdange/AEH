@@ -120,6 +120,7 @@ export function renderConsoleHtml({ repo, adminConfigured, githubTokenConfigured
       </div>
       <div>
         <button id="refreshBtn" type="button">Refresh</button>
+        <button id="rollbackBtn" class="reject" type="button" style="display:none;">Rollback Last Deploy</button>
         <button id="lockBtn" type="button" style="display:none;">Lock Console</button>
       </div>
     </header>
@@ -316,16 +317,19 @@ export function renderConsoleHtml({ repo, adminConfigured, githubTokenConfigured
     async function loadProposals() {
       const authCard = document.getElementById('authCard');
       const lockBtn = document.getElementById('lockBtn');
+      const rollbackBtn = document.getElementById('rollbackBtn');
       const proposalsEl = document.getElementById('proposals');
 
       if (!META.adminConfigured || !META.repo || !META.githubTokenConfigured) {
         proposalsEl.innerHTML = '';
+        rollbackBtn.style.display = 'none';
         return;
       }
 
       if (!getToken()) {
         authCard.style.display = 'block';
         lockBtn.style.display = 'none';
+        rollbackBtn.style.display = 'none';
         proposalsEl.innerHTML = '';
         return;
       }
@@ -334,14 +338,31 @@ export function renderConsoleHtml({ repo, adminConfigured, githubTokenConfigured
         const data = await apiCall('/console/api/proposals');
         authCard.style.display = 'none';
         lockBtn.style.display = 'inline-block';
+        rollbackBtn.style.display = 'inline-block';
         renderProposals(data.proposals || []);
       } catch (err) {
         sessionStorage.removeItem(STORAGE_KEY);
         authCard.style.display = 'block';
         lockBtn.style.display = 'none';
+        rollbackBtn.style.display = 'none';
         proposalsEl.innerHTML = '<div class="notice err">' + esc(err.message) + '</div>';
       }
     }
+
+    document.getElementById('rollbackBtn').addEventListener('click', async () => {
+      if (!confirm('Roll back the latest commit on main? Cloudflare will redeploy the previous working version.')) return;
+      const reason = prompt('Optional rollback note:') || '';
+      try {
+        const res = await apiCall('/console/api/rollback', {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        });
+        alert('Rolled back ' + res.result.revertedCommit.slice(0, 7) + ' cleanly. Cloudflare is redeploying.');
+        await loadProposals();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
 
     document.getElementById('unlockBtn').addEventListener('click', () => {
       const val = document.getElementById('secretInput').value.trim();
