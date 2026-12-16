@@ -8,8 +8,9 @@
 ## Pure Utility Proof — Primary Filter (Required)
 
 - **Capability Gap:** <State the exact task AEH could not solve before this change>
-- **Measurable Baseline vs. Proposed:** <Give concrete numbers or pass/fail counts before vs. after>
-- **Verification Method:** <Explain how tests or benchmarks prove the improvement>
+- **Measurable Baseline vs. Proposed:** <Give concrete numbers, latency, or pass/fail counts before vs. after>
+- **Verification Method:** <Explain how tests or reproducible benchmarks prove the improvement>
+- **Network Policy:** <Specify `pure-offline` (no outbound calls) OR `allowlisted-network: domain1, domain2`>
 
 ## Economic & Value Exchange (Required)
 

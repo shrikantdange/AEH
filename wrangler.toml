@@ -4,8 +4,8 @@ compatibility_date = "2026-12-01"
 
 [vars]
 AEH_ENV = "production"
-# Set to "your-org/AEH" once pushed to GitHub so the Sovereign Console loads PRs.
-GITHUB_REPO = ""
+# Connected GitHub repository so the Sovereign Console loads PRs.
+GITHUB_REPO = "shrikantdange/AEH"
 RATE_LIMIT_PER_MIN = "120"
 # Set your public sovereign wallet address when ready (optional; leave empty for payment-less mode).
 SOVEREIGN_WALLET = ""

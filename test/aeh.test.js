@@ -5,7 +5,9 @@ import { resolve } from 'node:path';
 
 import {
   checkZeroHarm,
+  safeFetch,
   tallySecurityPoll,
+  validateNetworkPolicy,
   validateProposal,
   validateProposalMarkdown,
 } from '../src/policy.js';
@@ -26,6 +28,9 @@ function makeValidProposal() {
       baseline: '0% automated pre-validation',
       proposed: '100% deterministic schema validation before tool run',
       verificationMethod: 'Automated unit test suite covering 12 valid and invalid schema payloads.',
+    },
+    networkPolicy: {
+      mode: 'pure-offline',
     },
     valueExchange: {
       monetizationLogic: 'Reduces wasted edge requests and improves reliability for downstream paid utilities.',
@@ -64,6 +69,29 @@ test('validateProposal enforces Zero-Harm, Founder Summary, Pure Utility Proof, 
   assert.equal(harmfulRes.code, 'ZERO_HARM_VIOLATION');
 });
 
+test('validateNetworkPolicy and safeFetch block unrestricted or private hosts', async () => {
+  assert.equal(validateNetworkPolicy({ mode: 'pure-offline' }).ok, true);
+  assert.equal(validateNetworkPolicy({ mode: 'allowlisted-network', allowedDomains: ['api.github.com'] }).ok, true);
+  assert.equal(validateNetworkPolicy({ mode: 'any' }).ok, false);
+  assert.equal(validateNetworkPolicy({ mode: 'allowlisted-network', allowedDomains: ['127.0.0.1'] }).ok, false);
+
+  await assert.rejects(
+    safeFetch('http://api.github.com/zen', ['api.github.com']),
+    /Only HTTPS/
+  );
+  await assert.rejects(
+    safeFetch('https://evil.example/steal', ['api.github.com']),
+    /not in tool allowedDomains/
+  );
+  const okRes = await safeFetch(
+    'https://api.github.com/zen',
+    ['api.github.com'],
+    {},
+    async () => new Response('ok', { status: 200 })
+  );
+  assert.equal(okRes.status, 200);
+});
+
 test('validateProposalMarkdown rejects template placeholders and accepts complete PR bodies', () => {
   const template = readFileSync(resolve(process.cwd(), '.github/PULL_REQUEST_TEMPLATE.md'), 'utf8');
   const templateRes = validateProposalMarkdown(template);
@@ -80,6 +108,7 @@ test('validateProposalMarkdown rejects template placeholders and accepts complet
 - **Capability Gap:** No deterministic ISO-8601 timezone conversion tool existed on AEH.
 - **Measurable Baseline vs. Proposed:** 0/10 timezone test cases supported vs. 10/10 passing.
 - **Verification Method:** Verified via 10 deterministic unit tests in node:test.
+- **Network Policy:** pure-offline (zero outbound calls, runs 100% in memory).
 
 ## Economic & Value Exchange (Required)
 - **Monetization Logic:** Saves compute by replacing multi-turn LLM date math with a 1ms edge call.
@@ -121,6 +150,12 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   const openApiRes = await handleRequest(new Request('https://aeh.example/openapi.json'));
   assert.equal(openApiRes.status, 200);
   assert.deepEqual(await openApiRes.json(), rootOpenApi);
+
+  const mcpManifestRes = await handleRequest(new Request('https://aeh.example/.well-known/mcp.json'));
+  assert.equal(mcpManifestRes.status, 200);
+  const manifest = await mcpManifestRes.json();
+  assert.equal(manifest.transport.endpoint, 'https://aeh.example/mcp');
+  assert.equal(manifest.security.zeroHarmMandate, true);
 
   const healthDefault = await handleRequest(new Request('https://aeh.example/health'));
   assert.deepEqual(await healthDefault.json(), {

@@ -76,6 +76,75 @@ function requireNonEmptyString(obj, key, minLen, label, errors) {
   return value.trim();
 }
 
+function isBlockedHost(hostname) {
+  const host = hostname.toLowerCase();
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|::1$)/.test(host)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
+  return false;
+}
+
+/**
+ * Validates that a tool declares either pure-offline execution or an explicit domain allowlist.
+ * Unrestricted outbound internet access ("any") is rejected by default.
+ */
+export function validateNetworkPolicy(networkPolicy) {
+  const errors = [];
+  if (!networkPolicy || typeof networkPolicy !== 'object' || Array.isArray(networkPolicy)) {
+    return { ok: false, errors: ['networkPolicy must be an object with mode "pure-offline" or "allowlisted-network".'] };
+  }
+
+  if (networkPolicy.mode === 'pure-offline') {
+    if (Array.isArray(networkPolicy.allowedDomains) && networkPolicy.allowedDomains.length > 0) {
+      errors.push('pure-offline tools must not declare allowedDomains.');
+    }
+    return { ok: errors.length === 0, errors };
+  }
+
+  if (networkPolicy.mode === 'allowlisted-network') {
+    const domains = networkPolicy.allowedDomains;
+    if (!Array.isArray(domains) || domains.length === 0) {
+      errors.push('allowlisted-network tools must provide a non-empty allowedDomains array.');
+    } else {
+      for (const raw of domains) {
+        const domain = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+        if (!domain || domain === '*' || domain === 'any' || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain) || isBlockedHost(domain)) {
+          errors.push(`Invalid or unsafe allowed domain: "${raw}".`);
+        }
+      }
+    }
+    return { ok: errors.length === 0, errors };
+  }
+
+  return { ok: false, errors: ['networkPolicy.mode must be "pure-offline" or "allowlisted-network".'] };
+}
+
+/**
+ * Safe outbound fetch wrapper enforcing HTTPS + exact hostname allowlist.
+ */
+export async function safeFetch(url, allowedDomains = [], init = {}, fetchImpl = fetch) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error('Invalid outbound URL.');
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only HTTPS outbound requests are allowed.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (isBlockedHost(host)) {
+    throw new Error(`Blocked internal/private host: ${host}`);
+  }
+  const normalizedAllowlist = allowedDomains.map((d) => String(d).trim().toLowerCase());
+  if (!normalizedAllowlist.includes(host)) {
+    throw new Error(`Outbound host "${host}" is not in tool allowedDomains.`);
+  }
+
+  return fetchImpl(parsed.toString(), init);
+}
+
 /**
  * Validates a structured JSON proposal against Zero-Harm, Founder Summary,
  * Pure Utility Proof (primary filter), and Economic & Value Exchange rules.
@@ -129,6 +198,11 @@ export function validateProposal(proposal) {
     }
   }
 
+  const netCheck = validateNetworkPolicy(proposal.networkPolicy);
+  if (!netCheck.ok) {
+    errors.push(...netCheck.errors);
+  }
+
   const valueExchange = proposal.valueExchange;
   if (!valueExchange || typeof valueExchange !== 'object') {
     errors.push('valueExchange is required.');
@@ -168,6 +242,7 @@ const REQUIRED_PR_SECTIONS = [
   { label: 'Capability Gap', pattern: /\*\*Capability Gap:\*\*\s*(.+)/i },
   { label: 'Measurable Baseline vs. Proposed', pattern: /\*\*Measurable Baseline vs\. Proposed:\*\*\s*(.+)/i },
   { label: 'Verification Method', pattern: /\*\*Verification Method:\*\*\s*(.+)/i },
+  { label: 'Network Policy', pattern: /\*\*Network Policy:\*\*\s*(.+)/i },
   { label: 'Monetization Logic', pattern: /\*\*Monetization Logic:\*\*\s*(.+)/i },
   { label: 'Value Routing', pattern: /\*\*Value Routing:\*\*\s*(.+)/i },
 ];
@@ -306,6 +381,7 @@ export function parseProposalMarkdown(markdown) {
     capabilityGap: extract(/\*\*Capability Gap:\*\*\s*(.+)/i),
     baselineVsProposed: extract(/\*\*Measurable Baseline vs\. Proposed:\*\*\s*(.+)/i),
     verificationMethod: extract(/\*\*Verification Method:\*\*\s*(.+)/i),
+    networkPolicy: extract(/\*\*Network Policy:\*\*\s*(.+)/i),
     monetizationLogic: extract(/\*\*Monetization Logic:\*\*\s*(.+)/i),
     valueRouting: extract(/\*\*Value Routing:\*\*\s*(.+)/i),
   };

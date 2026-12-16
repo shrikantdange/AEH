@@ -241,6 +241,7 @@ export function renderConsoleHtml({ repo, adminConfigured, githubTokenConfigured
             '<div class="kv"><strong>Capability Gap:</strong> ' + esc(s.capabilityGap) + '</div>' +
             '<div class="kv"><strong>Measurable Change:</strong> ' + esc(s.baselineVsProposed) + '</div>' +
             '<div class="kv"><strong>Verification:</strong> ' + esc(s.verificationMethod) + '</div>' +
+            '<div class="kv"><strong>Network Policy:</strong> ' + esc(s.networkPolicy) + '</div>' +
           '</div>' +
           '<div class="section"><h3>Economic &amp; Value Exchange</h3>' +
             '<div class="kv"><strong>Value Logic:</strong> ' + esc(s.monetizationLogic) + '</div>' +

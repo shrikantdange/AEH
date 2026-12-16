@@ -12,6 +12,7 @@
 
 - [OpenAPI Specification](/openapi.json): Full machine-readable API contract (OpenAPI 3.1).
 - [MCP Endpoint](/mcp): Model Context Protocol JSON-RPC 2.0 endpoint (`initialize`, `tools/list`, `tools/call`).
+- [MCP Registry Manifest](/.well-known/mcp.json): Machine-readable MCP server discovery metadata.
 - [Health Check](/health): Stateless worker status and configured value-routing network.
 - [Proposal Validator](/propose/validate): Pre-flight check for AI proposals before opening a Pull Request.
 - [AI Security Poll](/security/poll): Multi-AI security consensus tally before human Sovereign Review.

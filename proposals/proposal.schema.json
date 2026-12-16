@@ -3,7 +3,7 @@
   "title": "AEH AI Evolution Proposal",
   "type": "object",
   "additionalProperties": false,
-  "required": ["title", "founderSummary", "utilityProof", "valueExchange"],
+  "required": ["title", "founderSummary", "utilityProof", "networkPolicy", "valueExchange"],
   "properties": {
     "title": {
       "type": "string",
@@ -31,6 +31,21 @@
         "baseline": { "type": "string", "minLength": 1 },
         "proposed": { "type": "string", "minLength": 1 },
         "verificationMethod": { "type": "string", "minLength": 10 }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["pure-offline", "allowlisted-network"]
+        },
+        "allowedDomains": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
       }
     },
     "valueExchange": {

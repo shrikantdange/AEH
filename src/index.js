@@ -257,11 +257,32 @@ export async function handleRequest(request, env = {}) {
         llmsTxt: '/llms.txt',
         openapi: '/openapi.json',
         mcp: '/mcp',
+        mcpManifest: '/.well-known/mcp.json',
         health: '/health',
         validateProposal: '/propose/validate',
         securityPoll: '/security/poll',
         sovereignConsole: '/console',
       },
+    });
+  }
+
+  if (request.method === 'GET' && path === '/.well-known/mcp.json') {
+    const origin = url.origin;
+    return jsonResponse({
+      name: 'aeh-edge-hub',
+      version: '0.2.0',
+      description: 'Open, human-governed serverless edge hub for Zero-Harm-verified AI utility tools.',
+      transport: { type: 'streamable-http', endpoint: `${origin}/mcp` },
+      discovery: {
+        llmsTxt: `${origin}/llms.txt`,
+        openapi: `${origin}/openapi.json`,
+      },
+      security: {
+        zeroHarmMandate: true,
+        humanSovereignReview: true,
+        networkPoliciesAllowed: ['pure-offline', 'allowlisted-network'],
+      },
+      tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
     });
   }
 
