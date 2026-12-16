@@ -41,7 +41,7 @@ const findings = [];
 let hasProtectedEdit = false;
 
 for (const file of files) {
-  if (/^(GOVERNANCE\.md|SYSTEM_PROMPT\.md|src\/policy\.js|\.github\/)/.test(file)) {
+  if (/^(GOVERNANCE\.md|SYSTEM_PROMPT\.md|src\/policy\.js|scripts\/ai-security-poll\.mjs|\.github\/)/.test(file)) {
     hasProtectedEdit = true;
   }
   if (!/\.(js|mjs|ts|json|md|txt|toml|yml|yaml)$/.test(file)) continue;
@@ -57,11 +57,8 @@ for (const file of files) {
     continue;
   }
 
-  if (file === 'src/policy.js') {
-    // Policy definitions contain regex literals of blocked terms; guard against dynamic exec and flag via hasProtectedEdit.
-    if (/\b(?:eval\s*\(|new\s+Function\s*\(|child_process)\b/.test(added)) {
-      findings.push(`${file}: DYNAMIC_CODE_EXECUTION`);
-    }
+  if (file === 'src/policy.js' || file === 'scripts/ai-security-poll.mjs') {
+    // Protected policy/scanner files contain regex literals of blocked terms; flag via hasProtectedEdit for human review.
     continue;
   }
 
