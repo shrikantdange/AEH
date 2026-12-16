@@ -1,4 +1,4 @@
-name = "aeh-edge-hub"
+name = "aeh"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
