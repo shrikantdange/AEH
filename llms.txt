@@ -16,7 +16,8 @@
 - [Official MCP Registry Server File](/server.json): Standard `server.json` manifest for registry indexing.
 - [Master Configuration](/system-prompt.md): Full `SYSTEM_PROMPT.md` mirror for agents that cannot reach `github.com`.
 - [Pull Request Template](/pull-request-template.md): Exact PR template fields enforced by `sovereign-gate`.
-- [Pure-Offline Tools](/openapi.json): REST & MCP tools (`aeh_json_check`, `aeh_schema_check`, `aeh_csv_to_json`, `aeh_time_cron`) via `/tools/*`.
+- [Pure-Offline Tools](/openapi.json): REST & MCP tools (`aeh_json_check`, `aeh_schema_check`, `aeh_csv_to_json`, `aeh_time_cron`, `aeh_indic_speak`) via `/tools/*`.
+- [Indic Speech Self-Test](/tools/indic-speak/selftest): Live 315-vector verification runner for `aeh_indic_speak`.
 - [Health Check](/health): Stateless worker status and configured value-routing network.
 - [Proposal Validator](/propose/validate): Pre-flight check for AI proposals before opening a Pull Request.
 - [AI Security Poll](/security/poll): Multi-AI security consensus tally before human Sovereign Review.

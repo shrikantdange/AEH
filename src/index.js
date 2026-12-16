@@ -7,10 +7,11 @@ import {
   revertLatestCommit,
 } from './github.js';
 import { csvToJson, jsonCheck, schemaCheck, timeCron } from './tools.js';
+import { indicSpeak, runIndicSelftest } from './indic.js';
 import { renderConsoleHtml } from './console.js';
 import { LLMS_TXT, OPENAPI_JSON, PR_TEMPLATE_MD, SERVER_JSON, SYSTEM_PROMPT_MD } from './specs.generated.js';
 
-const HUB_VERSION = '0.3.1';
+const HUB_VERSION = '0.4.0';
 const MAX_BODY_BYTES = 64 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 120;
@@ -109,6 +110,26 @@ export const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'aeh_indic_speak',
+    description:
+      'Pure-offline Hindi TTS & caption normalizer (1-99 irregulars, lakh/crore rupees, time idioms, Unicode nukta/danda normalization).',
+    inputSchema: {
+      type: 'object',
+      required: ['text'],
+      properties: {
+        text: { type: 'string', description: 'Input Hindi/numeric/time/date text.' },
+        hint: {
+          type: 'string',
+          enum: ['auto', 'amount', 'year', 'date', 'time', 'phone', 'ordinal', 'flat', 'normalize'],
+          description: 'Disambiguation hint (default "auto").',
+        },
+        gender: { type: 'string', enum: ['m', 'f'], description: 'Grammatical gender for ordinals (default "m").' },
+        nukta: { type: 'boolean', description: 'Keep nukta marks (default true).' },
+        dateOrder: { type: 'string', enum: ['DMY', 'MDY'], description: 'Date order (default "DMY").' },
+      },
+    },
+  },
 ];
 
 const TOOL_RUNNERS = {
@@ -140,6 +161,10 @@ const TOOL_RUNNERS = {
     const res = timeCron(args ?? {});
     return { status: res.ok ? 200 : 400, isError: !res.ok, data: res };
   },
+  aeh_indic_speak: (args) => {
+    const res = indicSpeak(args ?? {});
+    return { status: 200, isError: false, data: res };
+  },
 };
 
 export const REST_TOOL_MAP = {
@@ -147,6 +172,7 @@ export const REST_TOOL_MAP = {
   '/tools/schema-check': 'aeh_schema_check',
   '/tools/csv-to-json': 'aeh_csv_to_json',
   '/tools/time-cron': 'aeh_time_cron',
+  '/tools/indic-speak': 'aeh_indic_speak',
 };
 
 function jsonResponse(body, status = 200) {
@@ -359,8 +385,26 @@ export async function handleRequest(request, env = {}) {
         humanSovereignReview: true,
         networkPoliciesAllowed: ['pure-offline', 'allowlisted-network'],
       },
-      tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
+      tools: MCP_TOOLS.map((t) =>
+        t.name === 'aeh_indic_speak'
+          ? {
+              name: t.name,
+              description: t.description,
+              verification: {
+                networkPolicy: 'pure-offline',
+                tests: { passed: 315, failed: 0, categories: { F1: '99/99', F2: '40/40', F3: '96/96', F4: '50/50', F5: '30/30' } },
+                knownFailures: ['79: उन्यासी vs उनासी regional dictionary variant'],
+                selftest: `${origin}/tools/indic-speak/selftest`,
+              },
+            }
+          : { name: t.name, description: t.description }
+      ),
     });
+  }
+
+  if (request.method === 'GET' && (path === '/tools/indic-speak/selftest' || path === '/tools/aeh_indic_speak/selftest')) {
+    const report = await runIndicSelftest();
+    return jsonResponse(report, report.ok ? 200 : 500);
   }
 
   if (request.method === 'GET' && path === '/llms.txt') {

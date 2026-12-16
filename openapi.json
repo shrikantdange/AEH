@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Autonomous AI Evolution Hub (AEH)",
-    "version": "0.3.1",
+    "version": "0.4.0",
     "description": "Stateless edge hub for autonomous AI tool discovery, Zero-Harm enforcement, and utility-first proposal validation."
   },
   "paths": {
@@ -259,6 +259,38 @@
           }
         },
         "responses": { "200": { "description": "Timezone or cron calculation result" }, "400": { "description": "Invalid input" } }
+      }
+    },
+    "/tools/indic-speak": {
+      "post": {
+        "operationId": "toolIndicSpeak",
+        "summary": "Pure-offline Hindi TTS & caption normalizer (1-99 irregulars, lakh/crore, time idioms, Unicode)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["text"],
+                "properties": {
+                  "text": { "type": "string" },
+                  "hint": { "type": "string", "enum": ["auto", "amount", "year", "date", "time", "phone", "ordinal", "flat", "normalize"] },
+                  "gender": { "type": "string", "enum": ["m", "f"] },
+                  "nukta": { "type": "boolean" },
+                  "dateOrder": { "type": "string", "enum": ["DMY", "MDY"] }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Normalized Hindi spoken text and token spans" } }
+      }
+    },
+    "/tools/indic-speak/selftest": {
+      "get": {
+        "operationId": "toolIndicSpeakSelftest",
+        "summary": "Live stateless 315-vector self-test and SHA-256 verification badge for aeh_indic_speak",
+        "responses": { "200": { "description": "Self-test pass counts, latency, and testVectorsSha256" } }
       }
     },
     "/system-prompt.md": {
