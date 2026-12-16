@@ -164,11 +164,14 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   const manifest = await mcpManifestRes.json();
   assert.equal(manifest.transport.endpoint, 'https://aeh.example/mcp');
   assert.equal(manifest.security.zeroHarmMandate, true);
+  const indicEntry = manifest.tools.find((t) => t.name === 'aeh_indic_speak');
+  assert.equal(indicEntry.verification.tests.passed, 315);
+  assert.equal(indicEntry.verification.selftest, 'https://aeh.example/tools/indic-speak/selftest');
 
   const healthDefault = await handleRequest(new Request('https://aeh.example/health'));
   assert.deepEqual(await healthDefault.json(), {
     status: 'ok',
-    version: '0.3.1',
+    version: '0.4.0',
     mode: 'stateless-edge',
     zeroHarmEnforced: true,
     sovereignWalletConfigured: false,
@@ -180,8 +183,8 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   assert.equal(serverJsonRes.status, 200);
   const rootServer = JSON.parse(readFileSync(resolve(process.cwd(), 'server.json'), 'utf8'));
   assert.deepEqual(await serverJsonRes.json(), rootServer);
-  assert.equal(rootOpenApi.info.version, '0.3.1');
-  assert.equal(rootServer.version, '0.3.1');
+  assert.equal(rootOpenApi.info.version, '0.4.0');
+  assert.equal(rootServer.version, '0.4.0');
 
   const sysPromptRes = await handleRequest(new Request('https://aeh.example/system-prompt.md'));
   assert.equal(sysPromptRes.status, 200);
@@ -232,7 +235,7 @@ test('Edge Worker /propose/validate and /mcp endpoints work and enforce Zero-Har
   );
   assert.equal(mcpListRes.status, 200);
   const listData = await mcpListRes.json();
-  assert.equal(listData.result.tools.length, 7);
+  assert.equal(listData.result.tools.length, 8);
 
   const jsonOkRes = await handleRequest(
     new Request('https://aeh.example/mcp', {
@@ -626,4 +629,51 @@ test('aeh_json_check catches trailing commas with line/col, rejects duplicate ke
   );
   assert.equal(devCmdRes.status, 200);
   assert.equal((await devCmdRes.json()).valid, true);
+});
+
+test('aeh_indic_speak passes all 315 vectors via live /selftest and supports nukta:false + unparsed fallback', async () => {
+  const selftestRes = await handleRequest(new Request('https://aeh.example/tools/indic-speak/selftest'));
+  assert.equal(selftestRes.status, 200);
+  const report = await selftestRes.json();
+  assert.equal(report.ok, true);
+  assert.equal(report.tests.passed, 315);
+  assert.equal(report.tests.failed, 0);
+  assert.deepEqual(report.tests.categories, {
+    F1: '99/99',
+    F2: '40/40',
+    F3: '96/96',
+    F4: '50/50',
+    F5: '30/30',
+  });
+  assert.match(report.testVectorsSha256, /^[0-9a-f]{64}$/);
+
+  const restRes = await handleRequest(
+    new Request('https://aeh.example/tools/indic-speak', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'फ़्लैट ४०२', hint: 'auto' }),
+    })
+  );
+  assert.equal(restRes.status, 200);
+  assert.equal((await restRes.json()).spoken, 'फ़्लैट चार सौ दो');
+
+  const noNuktaRes = await handleRequest(
+    new Request('https://aeh.example/tools/indic-speak', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '₹1,000', hint: 'amount', nukta: false }),
+    })
+  );
+  assert.equal((await noNuktaRes.json()).spoken, 'एक हजार रुपये');
+
+  const unparsedRes = await handleRequest(
+    new Request('https://aeh.example/tools/indic-speak', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'not-a-date', hint: 'date' }),
+    })
+  );
+  const unparsedData = await unparsedRes.json();
+  assert.equal(unparsedData.spoken, 'not-a-date');
+  assert.equal(unparsedData.tokens[0].kind, 'unparsed');
 });
