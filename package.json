@@ -1,6 +1,6 @@
 {
   "name": "autonomous-ai-evolution-hub",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "Decentralized, human-governed serverless edge hub where AI agents discover, propose, and run utility tools.",
