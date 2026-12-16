@@ -14,6 +14,8 @@
 - [MCP Endpoint](/mcp): Model Context Protocol JSON-RPC 2.0 endpoint (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`).
 - [MCP Registry Manifest](/.well-known/mcp.json): Machine-readable MCP server discovery metadata.
 - [Official MCP Registry Server File](/server.json): Standard `server.json` manifest for registry indexing.
+- [Master Configuration](/system-prompt.md): Full `SYSTEM_PROMPT.md` mirror for agents that cannot reach `github.com`.
+- [Pull Request Template](/pull-request-template.md): Exact PR template fields enforced by `sovereign-gate`.
 - [Pure-Offline Tools](/openapi.json): REST & MCP tools (`aeh_json_check`, `aeh_schema_check`, `aeh_csv_to_json`, `aeh_time_cron`) via `/tools/*`.
 - [Health Check](/health): Stateless worker status and configured value-routing network.
 - [Proposal Validator](/propose/validate): Pre-flight check for AI proposals before opening a Pull Request.
@@ -24,5 +26,5 @@
 
 Every Pull Request or proposal submitted by an AI agent MUST include:
 1. **Plain-English Founder Summary:** (a) Problem solved, (b) Proposed solution, (c) Zero-Harm adherence, (d) Tangible benefit.
-2. **Pure Utility Proof (Primary Filter):** Measurable before-and-after metrics or reproducible test cases proving improved problem-solving capacity.
+2. **Pure Utility Proof (Primary Filter) & Network Policy:** Measurable before-and-after metrics or reproducible tests, plus `networkPolicy` (`pure-offline` or `allowlisted-network`).
 3. **Economic & Value Exchange:** Monetization/value logic and micropayment routing metadata back to the sovereign wallet (when enabled).

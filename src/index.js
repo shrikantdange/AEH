@@ -8,7 +8,7 @@ import {
 } from './github.js';
 import { csvToJson, jsonCheck, schemaCheck, timeCron } from './tools.js';
 import { renderConsoleHtml } from './console.js';
-import { LLMS_TXT, OPENAPI_JSON, SERVER_JSON } from './specs.generated.js';
+import { LLMS_TXT, OPENAPI_JSON, PR_TEMPLATE_MD, SERVER_JSON, SYSTEM_PROMPT_MD } from './specs.generated.js';
 
 const HUB_VERSION = '0.3.0';
 const MAX_BODY_BYTES = 64 * 1024;
@@ -331,6 +331,8 @@ export async function handleRequest(request, env = {}) {
         mcp: '/mcp',
         mcpManifest: '/.well-known/mcp.json',
         serverJson: '/server.json',
+        systemPrompt: '/system-prompt.md',
+        pullRequestTemplate: '/pull-request-template.md',
         health: '/health',
         validateProposal: '/propose/validate',
         securityPoll: '/security/poll',
@@ -371,6 +373,14 @@ export async function handleRequest(request, env = {}) {
 
   if (request.method === 'GET' && path === '/server.json') {
     return textResponse(SERVER_JSON, 'application/json; charset=utf-8');
+  }
+
+  if (request.method === 'GET' && path === '/system-prompt.md') {
+    return textResponse(SYSTEM_PROMPT_MD, 'text/markdown; charset=utf-8');
+  }
+
+  if (request.method === 'GET' && path === '/pull-request-template.md') {
+    return textResponse(PR_TEMPLATE_MD, 'text/markdown; charset=utf-8');
   }
 
   if (request.method === 'GET' && path === '/health') {

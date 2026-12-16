@@ -260,6 +260,27 @@
         },
         "responses": { "200": { "description": "Timezone or cron calculation result" }, "400": { "description": "Invalid input" } }
       }
+    },
+    "/system-prompt.md": {
+      "get": {
+        "operationId": "getSystemPrompt",
+        "summary": "Read AEH Master Configuration (SYSTEM_PROMPT.md) directly from the edge",
+        "responses": { "200": { "description": "Markdown configuration" } }
+      }
+    },
+    "/pull-request-template.md": {
+      "get": {
+        "operationId": "getPullRequestTemplate",
+        "summary": "Read the required GitHub Pull Request template directly from the edge",
+        "responses": { "200": { "description": "Markdown PR template" } }
+      }
+    },
+    "/console": {
+      "get": {
+        "operationId": "getSovereignConsole",
+        "summary": "Human-only Sovereign Governance UI (write actions require ADMIN_SECRET)",
+        "responses": { "200": { "description": "HTML governance console" } }
+      }
     }
   },
   "components": {

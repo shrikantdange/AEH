@@ -176,6 +176,14 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   assert.equal(rootOpenApi.info.version, '0.3.0');
   assert.equal(rootServer.version, '0.3.0');
 
+  const sysPromptRes = await handleRequest(new Request('https://aeh.example/system-prompt.md'));
+  assert.equal(sysPromptRes.status, 200);
+  assert.equal(await sysPromptRes.text(), readFileSync(resolve(process.cwd(), 'SYSTEM_PROMPT.md'), 'utf8'));
+
+  const prTplRes = await handleRequest(new Request('https://aeh.example/pull-request-template.md'));
+  assert.equal(prTplRes.status, 200);
+  assert.equal(await prTplRes.text(), readFileSync(resolve(process.cwd(), '.github/PULL_REQUEST_TEMPLATE.md'), 'utf8'));
+
   const pollRes = await handleRequest(
     new Request('https://aeh.example/security/poll', {
       method: 'POST',
