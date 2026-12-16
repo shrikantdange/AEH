@@ -3,22 +3,41 @@ import { parseProposalMarkdown, tallySecurityPoll } from './policy.js';
 const VOTE_MARKER = /<!--\s*AEH-SECURITY-VOTE:(\{[\s\S]*?\})\s*-->/g;
 
 /**
- * Extracts structured AI security votes from GitHub PR issue comments.
+ * Extracts structured AI security votes from GitHub PR issue comments,
+ * keeping the latest vote per reviewer so re-runs after fixes supersede stale votes.
  * @param {Array<{ body?: string }>} comments
  */
 export function extractVotesFromComments(comments) {
-  const votes = [];
+  const latestByReviewer = new Map();
   for (const comment of comments ?? []) {
     const body = comment?.body ?? '';
     for (const match of body.matchAll(VOTE_MARKER)) {
       try {
-        votes.push(JSON.parse(match[1]));
+        const vote = JSON.parse(match[1]);
+        const key = String(vote.reviewerId || vote.model || `anon-${latestByReviewer.size}`);
+        latestByReviewer.set(key, vote);
       } catch {
         // Ignore malformed vote blocks so one bad comment cannot break the queue.
       }
     }
   }
-  return tallySecurityPoll(votes);
+  return tallySecurityPoll([...latestByReviewer.values()]);
+}
+
+function resolveCiState(checkRunsRes, combinedStatus) {
+  const runs = Array.isArray(checkRunsRes?.check_runs) ? checkRunsRes.check_runs : [];
+  if (runs.length > 0) {
+    const sovereignGate = runs.find((r) => r.name === 'sovereign-gate');
+    const targetRuns = sovereignGate ? [sovereignGate] : runs;
+    if (targetRuns.some((r) => ['failure', 'cancelled', 'timed_out', 'action_required'].includes(r.conclusion))) {
+      return 'failure';
+    }
+    if (targetRuns.every((r) => r.status === 'completed' && ['success', 'neutral', 'skipped'].includes(r.conclusion))) {
+      return 'success';
+    }
+    return 'pending';
+  }
+  return combinedStatus?.state ?? 'pending';
 }
 
 async function ghFetch(config, path, options = {}) {
@@ -81,8 +100,11 @@ export async function listOpenProposals(config) {
 
   const proposals = await Promise.all(
     prs.map(async (pr) => {
-      const [comments, combinedStatus] = await Promise.all([
+      const [comments, checkRuns, combinedStatus] = await Promise.all([
         ghFetch(config, `/repos/${config.repo}/issues/${pr.number}/comments?per_page=50`),
+        ghFetch(config, `/repos/${config.repo}/commits/${pr.head.sha}/check-runs`).catch(() => ({
+          check_runs: [],
+        })),
         ghFetch(config, `/repos/${config.repo}/commits/${pr.head.sha}/status`).catch(() => ({
           state: 'pending',
         })),
@@ -95,7 +117,7 @@ export async function listOpenProposals(config) {
         url: pr.html_url,
         branch: pr.head?.ref ?? '',
         createdAt: pr.created_at,
-        ciState: combinedStatus?.state ?? 'pending',
+        ciState: resolveCiState(checkRuns, combinedStatus),
         summary: parseProposalMarkdown(pr.body ?? ''),
         securityPoll: extractVotesFromComments(comments),
       };

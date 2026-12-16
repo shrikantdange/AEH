@@ -288,14 +288,23 @@ test('Sovereign Console enforces ADMIN_SECRET and parses GitHub PR proposals + a
       return new Response(
         JSON.stringify([
           {
-            body: '<!-- AEH-SECURITY-VOTE:{"model":"aeh-policy-scanner-v1","verdict":"pass","riskLevel":"low","summary":"No issues detected."} -->',
+            body: '<!-- AEH-SECURITY-VOTE:{"reviewerId":"aeh-static-guard","model":"aeh-policy-scanner-v1","verdict":"fail","riskLevel":"high","summary":"Stale initial vote."} -->',
+          },
+          {
+            body: '<!-- AEH-SECURITY-VOTE:{"reviewerId":"aeh-static-guard","model":"aeh-policy-scanner-v1","verdict":"pass","riskLevel":"low","summary":"No issues detected."} -->',
           },
         ]),
         { status: 200 }
       );
     }
+    if (url.includes('/commits/abc123/check-runs')) {
+      return new Response(
+        JSON.stringify({ check_runs: [{ name: 'sovereign-gate', status: 'completed', conclusion: 'success' }] }),
+        { status: 200 }
+      );
+    }
     if (url.includes('/commits/abc123/status')) {
-      return new Response(JSON.stringify({ state: 'success' }), { status: 200 });
+      return new Response(JSON.stringify({ state: 'pending' }), { status: 200 });
     }
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   };
@@ -317,6 +326,8 @@ test('Sovereign Console enforces ADMIN_SECRET and parses GitHub PR proposals + a
   const { proposals } = await listRes.json();
   assert.equal(proposals.length, 1);
   assert.equal(proposals[0].summary.problem, 'CSV files break parsers.');
+  assert.equal(proposals[0].ciState, 'success');
+  assert.equal(proposals[0].securityPoll.totalVotes, 1);
   assert.equal(proposals[0].securityPoll.consensus, 'PASS');
 
   const modifyRes = await handleRequest(

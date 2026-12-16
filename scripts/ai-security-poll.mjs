@@ -1,16 +1,16 @@
-import { readFileSync } from 'node:fs';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { checkZeroHarm } from '../src/policy.js';
 
 /**
  * Automated AI Security Poll reviewer script.
- * Scans changed files in a PR for Zero-Harm violations and risky patterns,
- * then emits a structured <!-- AEH-SECURITY-VOTE:{...} --> comment block.
+ * Scans newly added diff lines in a PR for Zero-Harm violations and risky patterns,
+ * avoiding false positives on negative unit-test assertions in test/.
  */
-function getChangedFiles() {
-  const baseRef = process.env.GITHUB_BASE_REF || 'main';
+function getChangedFiles(baseRef) {
   try {
-    const out = execSync(`git diff --name-only origin/${baseRef}...HEAD`, { encoding: 'utf8' });
+    const out = execFileSync('git', ['diff', '--name-only', `origin/${baseRef}...HEAD`], {
+      encoding: 'utf8',
+    });
     return out
       .split('\n')
       .map((s) => s.trim())
@@ -20,23 +20,46 @@ function getChangedFiles() {
   }
 }
 
-const files = getChangedFiles();
+function getAddedLines(baseRef, file) {
+  try {
+    const diff = execFileSync('git', ['diff', '-U0', `origin/${baseRef}...HEAD`, '--', file], {
+      encoding: 'utf8',
+    });
+    return diff
+      .split('\n')
+      .filter((line) => line.startsWith('+') && !line.startsWith('+++ '))
+      .map((line) => line.slice(1))
+      .join('\n');
+  } catch {
+    return '';
+  }
+}
+
+const baseRef = process.env.GITHUB_BASE_REF || 'main';
+const files = getChangedFiles(baseRef);
 const findings = [];
 let hasProtectedEdit = false;
 
 for (const file of files) {
-  if (/^(GOVERNANCE\.md|src\/policy\.js|\.github\/)/.test(file)) {
+  if (/^(GOVERNANCE\.md|SYSTEM_PROMPT\.md|src\/policy\.js|\.github\/)/.test(file)) {
     hasProtectedEdit = true;
   }
   if (!/\.(js|mjs|ts|json|md|txt|toml|yml|yaml)$/.test(file)) continue;
-  try {
-    const content = readFileSync(file, 'utf8');
-    const res = checkZeroHarm(content);
-    if (!res.allowed) {
-      findings.push(`${file}: ${res.violations.map((v) => v.code).join(', ')}`);
+
+  const added = getAddedLines(baseRef, file);
+  if (!added) continue;
+
+  if (file.startsWith('test/')) {
+    // Allow negative test fixture strings in test/ while blocking actual shell/child_process imports.
+    if (/from\s+['"](?:node:)?child_process['"]|require\s*\(\s*['"](?:node:)?child_process['"]\s*\)/.test(added)) {
+      findings.push(`${file}: CHILD_PROCESS_IMPORT`);
     }
-  } catch {
-    // Deleted or binary file; skip.
+    continue;
+  }
+
+  const res = checkZeroHarm(added);
+  if (!res.allowed) {
+    findings.push(`${file}: ${res.violations.map((v) => v.code).join(', ')}`);
   }
 }
 
@@ -47,7 +70,7 @@ if (findings.length > 0) {
     model: 'aeh-policy-scanner-v1',
     verdict: 'fail',
     riskLevel: 'high',
-    summary: `Zero-Harm or unsafe pattern detected in: ${findings.join('; ')}`,
+    summary: `Zero-Harm or unsafe pattern detected in added lines: ${findings.join('; ')}`,
   };
 } else if (hasProtectedEdit) {
   vote = {
@@ -63,7 +86,7 @@ if (findings.length > 0) {
     model: 'aeh-policy-scanner-v1',
     verdict: 'pass',
     riskLevel: 'low',
-    summary: `Scanned ${files.length} changed file(s): no Zero-Harm violations or banned runtime patterns found.`,
+    summary: `Scanned added lines across ${files.length} changed file(s): no Zero-Harm violations or banned runtime patterns found.`,
   };
 }
 
