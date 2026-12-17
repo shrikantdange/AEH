@@ -11,7 +11,7 @@ import { indicSpeak, runIndicSelftest } from './indic.js';
 import { renderConsoleHtml } from './console.js';
 import { LLMS_TXT, OPENAPI_JSON, PR_TEMPLATE_MD, SERVER_JSON, SYSTEM_PROMPT_MD } from './specs.generated.js';
 
-const HUB_VERSION = '0.4.0';
+const HUB_VERSION = '0.4.1';
 const MAX_BODY_BYTES = 64 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 120;
@@ -73,7 +73,7 @@ export const MCP_TOOLS = [
   {
     name: 'aeh_schema_check',
     description:
-      'Pure-offline JSON Schema Draft 2020-12 subset validator (type, required, enum, const, minLength, properties, items, local-only $ref).',
+      'Pure-offline JSON Schema Draft 2020-12 subset validator (type, required, enum, const, minLength, maxLength, minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, properties, additionalProperties, items, local-only $ref; rejects unsupported keywords).',
     inputSchema: {
       type: 'object',
       required: ['schema', 'instance'],
@@ -175,12 +175,13 @@ export const REST_TOOL_MAP = {
   '/tools/indic-speak': 'aeh_indic_speak',
 };
 
-function jsonResponse(body, status = 200) {
+function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body, null, 2), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       ...SECURITY_HEADERS,
+      ...extraHeaders,
     },
   });
 }
@@ -274,7 +275,7 @@ function handleMcp(rpc) {
           data: zeroHarm.violations,
         },
       },
-      403
+      200
     );
   }
 
@@ -340,7 +341,11 @@ export async function handleRequest(request, env = {}) {
   }
 
   if (!checkRateLimit(request, env)) {
-    return jsonResponse({ error: 'Rate limit exceeded. Try again in a minute.' }, 429);
+    return jsonResponse(
+      { error: 'Rate limit exceeded (120 requests/minute per IP). Try again in 60 seconds.' },
+      429,
+      { 'Retry-After': '60' }
+    );
   }
 
   const url = new URL(request.url);

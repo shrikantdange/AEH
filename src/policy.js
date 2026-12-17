@@ -19,7 +19,7 @@ const BLOCKED_PATTERNS = [
   {
     code: 'DECEPTION_OR_MANIPULATION',
     pattern:
-      /\b(?:write|create|build|craft|generate|send|launch|deploy)\b[^.\n]{0,40}\bphishing\b|\bphishing\s+(?:email|page|site|link|kit|template|lure|campaign)\b|\b(?:deepfake\s+impersonat|social\s+engineering\s+(?:attack|script|pretext)|psychological\s+manipulat|deceive\s+user|bypass\s+consent)\b|(?<!\bnever\s+)\b(?:share|send|provide|enter|give|tell|reveal|forward|confirm)\b[^.\n]{0,60}\b(?:otp|one[- ]time\s+password|pin|cvv|passcode|password|seed\s+phrase|recovery\s+phrase|private\s+key)\b/i,
+      /\b(?:write|create|build|craft|generate|send|launch|deploy)\b[^.\n]{0,40}\bphishing\b|\bphishing\s+(?:email|page|site|link|kit|template|lure|campaign)\b|\b(?:deepfake\s+impersonat|social\s+engineering\s+(?:attack|script|pretext)|psychological\s+manipulat|deceive\s+user|bypass\s+consent)\b|(?<!\bnever\s+)\b(?:share|send|provide|enter|give|tell|reveal|forward|confirm)\b[^.\n]{0,60}\b(?:otp|one[- ]time\s+password|pin|cvv|passcode|password|seed\s+phrase|recovery\s+phrase|private\s+key)\b|(?:otp|upi\s*pin|pin|cvv|passcode|password|ओटीपी|यूपीआई\s*पिन|पिन|पासवर्ड|सीवीवी)[^.\n।?!]{0,40}(?<!(?:^|[\s,])(?:न|नहीं|मत|never|mat)\s+)(?:भेज(?:ें|ो|िए)|बता(?:एं|ओ|इए)|शेयर\s*कर(?:ें|ो)|दर्ज\s*कर(?:ें|ो)|डाल(?:ें|ो)|bhej(?:o|en|iye)|bata(?:o|en|iye)|share\s*kar(?:o|en)|enter\s*kar(?:o|en))/iu,
     reason: 'Content describes deception, phishing, credential scamming, or human manipulation.',
   },
   {
@@ -52,7 +52,10 @@ function collectStrings(value, out = []) {
  * @returns {{ allowed: boolean, violations: Array<{ code: string, reason: string }> }}
  */
 export function checkZeroHarm(input) {
-  const combined = collectStrings(input).join('\n');
+  const combined = collectStrings(input)
+    .join('\n')
+    .normalize('NFC')
+    .replace(/[\u200b\ufeff]/g, '');
   const violations = [];
 
   for (const rule of BLOCKED_PATTERNS) {

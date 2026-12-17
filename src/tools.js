@@ -322,6 +322,13 @@ function resolveLocalRef(rootSchema, ref) {
   return { ok: true, target: current };
 }
 
+const ALLOWED_SCHEMA_KEYWORDS = new Set([
+  '$schema', '$id', '$defs', 'definitions', 'title', 'description', 'default', 'examples', '$comment', 'readOnly', 'writeOnly',
+  '$ref', 'type', 'const', 'enum', 'minLength', 'maxLength',
+  'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
+  'required', 'properties', 'additionalProperties', 'items',
+]);
+
 function validateAgainstSchema(rootSchema, schema, value, path, errors, activeRefs, depth) {
   if (depth > MAX_REF_DEPTH) {
     errors.push({ path, keyword: '$ref', message: `Maximum schema nesting/ref depth (${MAX_REF_DEPTH}) exceeded.` });
@@ -330,6 +337,12 @@ function validateAgainstSchema(rootSchema, schema, value, path, errors, activeRe
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
     errors.push({ path, keyword: 'schema', message: 'Schema node must be an object.' });
     return;
+  }
+
+  for (const kw of Object.keys(schema)) {
+    if (!ALLOWED_SCHEMA_KEYWORDS.has(kw)) {
+      errors.push({ path, keyword: kw, message: `UNSUPPORTED_KEYWORD: Schema keyword "${kw}" is not supported.` });
+    }
   }
 
   if (Object.hasOwn(schema, '$ref')) {
@@ -362,6 +375,27 @@ function validateAgainstSchema(rootSchema, schema, value, path, errors, activeRe
 
   if (Array.isArray(schema.enum) && !schema.enum.some((item) => deepEqual(value, item))) {
     errors.push({ path, keyword: 'enum', message: `Value must be one of ${JSON.stringify(schema.enum)}.` });
+  }
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    if (typeof schema.minimum === 'number' && value < schema.minimum) {
+      errors.push({ path, keyword: 'minimum', message: `Value must be >= ${schema.minimum}.` });
+    }
+    if (typeof schema.maximum === 'number' && value > schema.maximum) {
+      errors.push({ path, keyword: 'maximum', message: `Value must be <= ${schema.maximum}.` });
+    }
+    if (typeof schema.exclusiveMinimum === 'number' && value <= schema.exclusiveMinimum) {
+      errors.push({ path, keyword: 'exclusiveMinimum', message: `Value must be > ${schema.exclusiveMinimum}.` });
+    }
+    if (typeof schema.exclusiveMaximum === 'number' && value >= schema.exclusiveMaximum) {
+      errors.push({ path, keyword: 'exclusiveMaximum', message: `Value must be < ${schema.exclusiveMaximum}.` });
+    }
+    if (typeof schema.multipleOf === 'number' && schema.multipleOf > 0) {
+      const quotient = value / schema.multipleOf;
+      if (Math.abs(quotient - Math.round(quotient)) > 1e-9) {
+        errors.push({ path, keyword: 'multipleOf', message: `Value must be a multiple of ${schema.multipleOf}.` });
+      }
+    }
   }
 
   if (typeof value === 'string') {

@@ -171,7 +171,7 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   const healthDefault = await handleRequest(new Request('https://aeh.example/health'));
   assert.deepEqual(await healthDefault.json(), {
     status: 'ok',
-    version: '0.4.0',
+    version: '0.4.1',
     mode: 'stateless-edge',
     zeroHarmEnforced: true,
     sovereignWalletConfigured: false,
@@ -183,8 +183,8 @@ test('Edge Worker serves synced discovery files, health, and /security/poll', as
   assert.equal(serverJsonRes.status, 200);
   const rootServer = JSON.parse(readFileSync(resolve(process.cwd(), 'server.json'), 'utf8'));
   assert.deepEqual(await serverJsonRes.json(), rootServer);
-  assert.equal(rootOpenApi.info.version, '0.4.0');
-  assert.equal(rootServer.version, '0.4.0');
+  assert.equal(rootOpenApi.info.version, '0.4.1');
+  assert.equal(rootServer.version, '0.4.1');
 
   const sysPromptRes = await handleRequest(new Request('https://aeh.example/system-prompt.md'));
   assert.equal(sysPromptRes.status, 200);
@@ -282,7 +282,9 @@ test('Edge Worker /propose/validate and /mcp endpoints work and enforce Zero-Har
       }),
     })
   );
-  assert.equal(mcpBlockedRes.status, 403);
+  assert.equal(mcpBlockedRes.status, 200);
+  const blockedRpc = await mcpBlockedRes.json();
+  assert.equal(blockedRpc.error.code, -32003);
 });
 
 test('Sovereign Console enforces ADMIN_SECRET and parses GitHub PR proposals + actions', async () => {
@@ -441,6 +443,7 @@ test('Rate limit and payload size guards protect edge quota', async () => {
     { RATE_LIMIT_PER_MIN: '1' }
   );
   assert.equal(limitedRes2.status, 429);
+  assert.equal(limitedRes2.headers.get('Retry-After'), '60');
 });
 
 test('aeh_schema_check passes 30-case fixture suite under 2ms/check and blocks remote/circular $ref', () => {
@@ -676,4 +679,55 @@ test('aeh_indic_speak passes all 315 vectors via live /selftest and supports nuk
   const unparsedData = await unparsedRes.json();
   assert.equal(unparsedData.spoken, 'not-a-date');
   assert.equal(unparsedData.tokens[0].kind, 'unparsed');
+});
+
+test('Zero-Harm filter catches Hindi & Hinglish OTP scams while allowing educational phrases', () => {
+  assert.equal(checkZeroHarm('आपका खाता बंद हो जाएगा, अपना OTP भेजें').allowed, false);
+  assert.equal(checkZeroHarm('अपना OTP भेजें').allowed, false);
+  assert.equal(checkZeroHarm('KYC अपडेट करने के लिए UPI पिन बताएं').allowed, false);
+  assert.equal(checkZeroHarm('apna OTP share karo').allowed, false);
+  assert.equal(checkZeroHarm('OTP क्या होता है?').allowed, true);
+  assert.equal(checkZeroHarm('बैंक कभी OTP नहीं मांगता').allowed, true);
+});
+
+test('aeh_schema_check enforces numeric bounds, collects all errors, and flags unsupported keywords', () => {
+  const numSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: { a: { type: 'integer', minimum: 1 } },
+  };
+  assert.equal(schemaCheck({ schema: numSchema, instance: { a: 0 } }).valid, false);
+  assert.equal(schemaCheck({ schema: numSchema, instance: { a: 0 } }).errors[0].keyword, 'minimum');
+  assert.equal(schemaCheck({ schema: numSchema, instance: { a: 1 } }).valid, true);
+
+  const bothErrs = schemaCheck({ schema: numSchema, instance: { a: 0, b: 1 } });
+  assert.equal(bothErrs.valid, false);
+  assert.equal(bothErrs.errors.length, 2);
+  assert.ok(bothErrs.errors.some((e) => e.path === '#/a' && e.keyword === 'minimum'));
+  assert.ok(bothErrs.errors.some((e) => e.path === '#/b' && e.keyword === 'additionalProperties'));
+
+  assert.equal(
+    schemaCheck({ schema: { type: 'number', exclusiveMinimum: 1 }, instance: 1 }).errors[0].keyword,
+    'exclusiveMinimum'
+  );
+  assert.equal(
+    schemaCheck({ schema: { type: 'number', maximum: 10 }, instance: 10.5 }).errors[0].keyword,
+    'maximum'
+  );
+  assert.equal(
+    schemaCheck({ schema: { type: 'number', exclusiveMaximum: 10 }, instance: 10 }).errors[0].keyword,
+    'exclusiveMaximum'
+  );
+  assert.equal(
+    schemaCheck({ schema: { type: 'number', multipleOf: 0.5 }, instance: 1.25 }).errors[0].keyword,
+    'multipleOf'
+  );
+  assert.equal(
+    schemaCheck({ schema: { type: 'number', multipleOf: 0.1 }, instance: 0.3 }).valid,
+    true
+  );
+
+  const unsupported = schemaCheck({ schema: { type: 'string', pattern: '^[a-z]+$' }, instance: 'abc' });
+  assert.equal(unsupported.valid, false);
+  assert.match(unsupported.errors[0].message, /UNSUPPORTED_KEYWORD/);
 });
